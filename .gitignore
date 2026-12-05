@@ -1,3 +1,6 @@
 node_modules/
 .bmad-output/tmp/
 .DS_Store
+
+# Requirements document (not for publishing)
+Fena — Full-Stack Engineering Assessment.pdf
