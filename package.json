@@ -1,0 +1,26 @@
+{
+  "name": "order-feature-mvp",
+  "private": true,
+  "description": "Order Lifecycle MVP — S1: browse catalog and place an order with server-calculated pricing (monorepo: shared / server / web).",
+  "workspaces": [
+    "shared",
+    "tsconfig",
+    "server",
+    "web"
+  ],
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "build:packages": "npm run build -w shared",
+    "build": "npm run build -w shared && npm run build -w server && npm run build -w web",
+    "dev:server": "npm run build -w shared && npm run dev -w server",
+    "dev:web": "npm run dev -w web",
+    "db:up": "docker compose up -d postgres",
+    "migrate": "npm run migrate -w server",
+    "seed": "npm run seed -w server",
+    "test": "npm test -w shared --if-present && npm test -w server && npm test -w web",
+    "lint": "npm run lint -w shared && npm run lint -w server && npm run lint -w web",
+    "check": "npm run check -w shared && npm run check -w server && npm run check -w web"
+  }
+}

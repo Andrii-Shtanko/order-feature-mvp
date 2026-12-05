@@ -1,0 +1,59 @@
+# A container's agreed children, in its tickets/ folder; tickets.py ignores unknown keys.
+# Table order is build order. `id` is permanent, never reused.
+
+[[entry]]
+id = 1
+type = "story"
+slug = "story-browse-place-order"
+title = "Browse and place an order"
+description = "A buyer completes guest checkout with server-calculated prices, coupon, VAT, and stock handling; the order is created pending with its snapshot."
+verify = "A buyer browses the catalog, chooses GB or IE with GBP or EUR, applies an owned coupon, and the created order shows server-calculated lines, discount, VAT, and total with stock reserved."
+covers = ["REQ-01", "REQ-02", "REQ-03", "REQ-04", "REQ-05", "REQ-06", "REQ-07", "REQ-08", "REQ-09", "REQ-10", "REQ-11", "REQ-12", "REQ-13", "REQ-14", "REQ-15", "REQ-16", "REQ-17", "REQ-18", "REQ-19", "REQ-20", "REQ-21", "REQ-22", "REQ-23"]
+okrs = ["OKR-1", "OKR-3"]
+invariants = ["INV-4", "INV-8"]
+context = [
+  "_bmad-output/epic-order-lifecycle-mvp/arch-epic-order-lifecycle-mvp/arch-epic-order-lifecycle-mvp.md",
+  "_bmad-output/epic-order-lifecycle-mvp/ux-epic-order-lifecycle-mvp/EXPERIENCE.md",
+  "_bmad-output/epic-order-lifecycle-mvp/ux-epic-order-lifecycle-mvp/DESIGN.md",
+]
+after = []
+risk = "medium"
+refine = false
+
+[[entry]]
+id = 2
+type = "story"
+slug = "story-pay-or-expire-order"
+title = "Pay or expire an order"
+description = "A buyer simulates a successful or failed payment and gets an immediate confirmation with an asynchronously retried local mailbox email, while an unpaid order expires independently of the browser and releases its reserved stock."
+verify = "A paid order confirms immediately with a mailbox email that survives a simulated delivery failure; an untouched order expires after ten minutes on the injected clock and its reserved stock is released exactly once."
+covers = ["REQ-24", "REQ-25", "REQ-26", "REQ-27", "REQ-28", "REQ-29", "REQ-30", "REQ-31", "REQ-32", "REQ-33", "REQ-34", "REQ-35", "REQ-36", "REQ-37", "REQ-38", "REQ-39"]
+okrs = ["OKR-1", "OKR-2", "OKR-3"]
+invariants = ["INV-1", "INV-2", "INV-3", "INV-6", "INV-7"]
+context = [
+  "_bmad-output/epic-order-lifecycle-mvp/arch-epic-order-lifecycle-mvp/arch-epic-order-lifecycle-mvp.md",
+  "_bmad-output/epic-order-lifecycle-mvp/ux-epic-order-lifecycle-mvp/EXPERIENCE.md",
+  "_bmad-output/epic-order-lifecycle-mvp/ux-epic-order-lifecycle-mvp/DESIGN.md",
+]
+after = [1]
+risk = "high"
+refine = false
+
+[[entry]]
+id = 3
+type = "story"
+slug = "story-manage-orders-full-refunds"
+title = "Manage orders and full refunds"
+description = "An administrator logs in, reviews orders and their history, moves paid orders through Paid → Processing → Completed, and confirms a buyer's in-session full-refund request so the payment becomes Refunded while the order status is preserved."
+verify = "An admin processes only paid orders through their transitions and confirms a refund once; a repeat refund and an unpaid processing attempt are rejected, and customer counters stay unchanged."
+covers = ["REQ-40", "REQ-41", "REQ-42", "REQ-43", "REQ-44", "REQ-45", "REQ-46", "REQ-47", "REQ-48", "REQ-49", "REQ-50", "REQ-51", "REQ-52", "REQ-53", "REQ-54", "REQ-55", "REQ-56"]
+okrs = ["OKR-1", "OKR-2", "OKR-3"]
+invariants = ["INV-5", "INV-9", "INV-10", "INV-11"]
+context = [
+  "_bmad-output/epic-order-lifecycle-mvp/arch-epic-order-lifecycle-mvp/arch-epic-order-lifecycle-mvp.md",
+  "_bmad-output/epic-order-lifecycle-mvp/ux-epic-order-lifecycle-mvp/EXPERIENCE.md",
+  "_bmad-output/epic-order-lifecycle-mvp/ux-epic-order-lifecycle-mvp/DESIGN.md",
+]
+after = [2]
+risk = "medium"
+refine = false

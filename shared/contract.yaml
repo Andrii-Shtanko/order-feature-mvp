@@ -1,0 +1,65 @@
+# Order Lifecycle MVP — Seam Contracts (S1 emitted)
+
+Cross-story seams from the epic architecture. S1 implements and emits these;
+S2 (pay/expire) and S3 (admin/refunds) consume them unchanged.
+
+## POST /orders — Checkout (S1 owns)
+
+Request (`CheckoutRequestDto`, no client-owned amount fields — INV-4):
+
+```json
+{
+  "email": "alice@example.com",
+  "country": "GB",
+  "currency": "GBP",
+  "couponId": "optional-uuid",
+  "lines": [{ "productId": "uuid", "qty": 2 }]
+}
+```
+
+- `201` — `OrderSnapshotDto` (pending, snapshot amounts server-calculated incl. server-owned `subtotal`: REQ-15/24, REQ-23 delivery = 0, `expiresAt` = +10 min: REQ-25, INV-2).
+- `422` — validation/line/coupon/identity failures, generic non-enumerating messages (REQ-03, REQ-05–14, REQ-20).
+- `400` — malformed JSON/body shape.
+- `500` — generic internal error.
+
+## GET /coupons/:code — Coupon code resolution (S1 helper, finding #1)
+
+The checkout UI collects a human-readable coupon code; `POST /orders` takes
+`couponId` as a UUID. This endpoint resolves one to the other.
+
+- `200` — `{ "id": "<coupon uuid>" }` for an existing coupon code.
+- `404` — generic coupon error for an unknown code; no further detail.
+
+## GET /checkout/context?email= — Checkout prefill (S1 helper, REQ-04)
+
+Delivery country/currency defaults for the checkout email, loaded by the UI
+as the email is typed.
+
+- `200` — `{ "country": "GB" | "IE", "currency": "GBP" | "EUR" }`. Known
+  email → the customer's defaults; unknown email → neutral system defaults
+  (GB/GBP) with the same shape. Non-enumeration caveat: the stored defaults
+  of a known customer can differ from the neutral fallback, so responses are
+  distinguishable when probing distinct fixture emails — an accepted MVP
+  trade-off for the prefill convenience (REQ-04); the generic identity error
+  (REQ-03) remains the enforcement gate at checkout, not this helper.
+
+## GET /orders/:id — Buyer order view (S1 emits, S2/S3 consume)
+
+- `200` — `OrderSnapshotDto`.
+- `404` — unknown order id (id-format-valid but absent); a non-UUID id gets
+  the same 404 shape (it can never resolve to an order).
+- Session scoping (REQ-46) is added by S2/S3; S1 exposes the plain view.
+
+## GET /products — Catalog (S1 owns)
+
+- `200` — `CatalogDto` (active products with names, descriptions, categories, stock, explicit GBP and EUR prices: REQ-01).
+- `500` — generic internal error.
+
+## Status enums (shared, frozen for S1–S3)
+
+- `OrderStatus`: `pending | paid | processing | completed | expired`
+- `PaymentStatus`: `pending | paid | refunded`
+
+S2 introduces `payments`, expiry, and notification-intent tables; S1 creates
+only the pending order state they will consume. No payment, expiry,
+notification, admin, or refund logic exists in S1 (plan "Never" boundary).

@@ -1,0 +1,49 @@
+{
+  "name": "@order-mvp/server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Order Lifecycle MVP API — S1: catalog, checkout with server-calculated pricing, buyer order view.",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "dev": "ts-node-dev --respawn --transpile-only src/index.ts",
+    "start": "node dist/index.js",
+    "migrate": "ts-node --transpile-only src/db/migrate-cli.ts",
+    "seed": "ts-node --transpile-only src/db/seed.ts",
+    "check:ts": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint src --ext .ts",
+    "test": "jest",
+    "test:coverage": "jest --coverage",
+    "check": "npm run check:ts && npm run lint && npm test"
+  },
+  "jest": {
+    "preset": "ts-jest",
+    "testEnvironment": "node",
+    "roots": ["<rootDir>/src"],
+    "testMatch": ["**/*.test.ts", "**/*.spec.ts"],
+    "clearMocks": true
+  },
+  "dependencies": {
+    "@order-mvp/shared": "*",
+    "express": "^4.19.2",
+    "pg": "^8.12.0"
+  },
+  "devDependencies": {
+    "@order-mvp/tsconfig": "*",
+    "@types/express": "^4.17.21",
+    "@types/jest": "^29.5.12",
+    "@types/node": "^22.5.0",
+    "@types/pg": "^8.11.6",
+    "@types/supertest": "^6.0.2",
+    "@typescript-eslint/eslint-plugin": "^7.18.0",
+    "@typescript-eslint/parser": "^7.18.0",
+    "eslint": "^8.57.1",
+    "jest": "^29.7.0",
+    "node-pg-migrate": "^7.6.1",
+    "supertest": "^7.0.0",
+    "ts-jest": "^29.2.5",
+    "ts-node": "^10.9.2",
+    "ts-node-dev": "^2.0.0",
+    "typescript": "^5.5.4"
+  }
+}

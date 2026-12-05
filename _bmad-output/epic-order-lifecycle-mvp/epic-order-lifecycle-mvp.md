@@ -1,13 +1,16 @@
 ---
 type: epic
 status: in-progress
-refined: false
+refined: true
 title: "Order lifecycle MVP"
 okrs: [OKR-1, OKR-2, OKR-3]
 invariants: [INV-1, INV-2, INV-3, INV-4, INV-5, INV-6, INV-7, INV-8, INV-9, INV-10, INV-11]
 sources:
   - ../initiative-order-feature-mvp/initiative-order-feature-mvp.md
-companions: []
+companions:
+  - prd-epic-order-lifecycle-mvp/prd-epic-order-lifecycle-mvp.md
+  - arch-epic-order-lifecycle-mvp/arch-epic-order-lifecycle-mvp.md
+  - ux-epic-order-lifecycle-mvp/ux-epic-order-lifecycle-mvp.md
 after: []
 risk: medium
 ---

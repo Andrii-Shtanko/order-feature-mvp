@@ -1,0 +1,9 @@
+{
+  "extends": "@order-mvp/tsconfig/tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "dist",
+    "rootDir": "src",
+    "types": ["node", "jest"]
+  },
+  "include": ["src"]
+}

@@ -1,6 +1,11 @@
 node_modules/
+dist/
+coverage/
 .bmad-output/tmp/
 .DS_Store
+*.log
+.env
+.eslintcache
 
 # Requirements document (not for publishing)
 Fena — Full-Stack Engineering Assessment.pdf

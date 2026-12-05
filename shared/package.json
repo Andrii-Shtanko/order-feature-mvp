@@ -1,0 +1,29 @@
+{
+  "name": "@order-mvp/shared",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Cross-story snapshot DTO types and enums for the Order Lifecycle MVP (consumed by server and web).",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "module": "dist/esm/index.js",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.esm.json",
+    "check:ts": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint .",
+    "check": "npm run check:ts && npm run lint"
+  },
+  "devDependencies": {
+    "@order-mvp/tsconfig": "*",
+    "@typescript-eslint/eslint-plugin": "^7.18.0",
+    "@typescript-eslint/parser": "^7.18.0",
+    "eslint": "^8.57.1",
+    "typescript": "^5.5.4"
+  }
+}

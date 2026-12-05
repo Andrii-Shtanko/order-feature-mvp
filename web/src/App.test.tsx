@@ -1,0 +1,236 @@
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import App from './App';
+import { fetchCatalog, fetchCheckoutContext, resolveCouponCode, submitCheckout } from './api';
+import { CatalogDto, OrderSnapshotDto } from '@order-mvp/shared';
+
+/**
+ * Unit tests for the App buyer flow: catalog render (REQ-01), checkout
+ * submission (REQ-04), coupon code resolution (finding #1), prefill from
+ * checkout context (finding #8), confirmation from the server snapshot
+ * (INV-4, server-owned subtotal).
+ */
+
+jest.mock('./api');
+
+const mockedFetchCatalog = fetchCatalog as jest.MockedFunction<typeof fetchCatalog>;
+const mockedSubmitCheckout = submitCheckout as jest.MockedFunction<typeof submitCheckout>;
+const mockedResolveCouponCode = resolveCouponCode as jest.MockedFunction<typeof resolveCouponCode>;
+const mockedFetchCheckoutContext = fetchCheckoutContext as jest.MockedFunction<
+  typeof fetchCheckoutContext
+>;
+
+const catalog: CatalogDto = {
+  products: [
+    {
+      id: '11111111-1111-1111-1111-111111111111',
+      name: 'Oak Dining Chair',
+      description: 'Solid oak dining chair.',
+      category: 'furniture',
+      stock: 12,
+      allowSellingWhenOutOfStock: false,
+      prices: { GBP: 79.99, EUR: 92.5 },
+    },
+    {
+      id: '22222222-2222-2222-2222-222222222222',
+      name: 'Studio Lamp (EUR)',
+      description: 'EUR-only product.',
+      category: 'electronics',
+      stock: 8,
+      allowSellingWhenOutOfStock: false,
+      prices: { EUR: 60.0 },
+    },
+  ],
+};
+
+const snapshot: OrderSnapshotDto = {
+  id: '99999999-9999-9999-9999-999999999999',
+  customerId: 'c',
+  email: 'alice@example.com',
+  country: 'GB',
+  currency: 'GBP',
+  status: 'pending',
+  paymentStatus: 'pending',
+  couponId: null,
+  couponCode: null,
+  lines: [
+    {
+      productId: '11111111-1111-1111-1111-111111111111',
+      name: 'Oak Dining Chair',
+      category: 'furniture',
+      qty: 2,
+      qtyInStock: 2,
+      backorderedQty: 0,
+      currency: 'GBP',
+      unitPrice: 79.99,
+      discount: 0,
+      vat: 32,
+      lineTotal: 191.98,
+    },
+  ],
+  subtotal: 159.98,
+  discountTotal: 0,
+  vatTotal: 32,
+  total: 191.98,
+  delivery: 0,
+  createdAt: '2026-12-05T12:00:00Z',
+  expiresAt: '2026-12-05T12:10:00Z',
+};
+
+beforeEach(() => {
+  mockedFetchCatalog.mockReset();
+  mockedSubmitCheckout.mockReset();
+  mockedResolveCouponCode.mockReset();
+  mockedFetchCheckoutContext.mockReset();
+  sessionStorage.clear();
+});
+
+describe('App (S1 buyer flow)', () => {
+  it('renders the catalog with both currencies and stock (REQ-01)', async () => {
+    mockedFetchCatalog.mockResolvedValue(catalog);
+    render(<App />);
+
+    expect(await screen.findByText('Oak Dining Chair')).toBeInTheDocument();
+    expect(screen.getByText('£79.99')).toBeInTheDocument();
+    expect(screen.getByText('€92.50')).toBeInTheDocument();
+    expect(screen.getByTestId('stock-11111111-1111-1111-1111-111111111111')).toHaveTextContent(
+      '12 in stock',
+    );
+  });
+
+  it('shows the empty state when no products are available', async () => {
+    mockedFetchCatalog.mockResolvedValue({ products: [] });
+    render(<App />);
+    expect(await screen.findByText('No products available.')).toBeInTheDocument();
+  });
+
+  it('shows a generic error banner when the catalog fails to load', async () => {
+    mockedFetchCatalog.mockRejectedValue(new Error('Something went wrong. Please try again.'));
+    render(<App />);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Something went wrong. Please try again.',
+    );
+  });
+
+  it('submits checkout and renders the server snapshot confirmation (INV-4, REQ-46)', async () => {
+    mockedFetchCatalog.mockResolvedValue(catalog);
+    mockedSubmitCheckout.mockResolvedValue(snapshot);
+    render(<App />);
+
+    await screen.findByText('Oak Dining Chair');
+
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText('Email'), 'alice@example.com');
+    const increase = screen.getByRole('button', { name: 'Increase quantity of Oak Dining Chair' });
+    await user.click(increase);
+    await user.click(increase);
+    await user.click(screen.getByRole('button', { name: 'Place order' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Order confirmed')).toBeInTheDocument();
+    });
+    // Totals shown come verbatim from the snapshot (INV-4), including the
+    // server-owned subtotal (finding #9).
+    expect(screen.getByTestId('order-total')).toHaveTextContent('£191.98');
+    expect(screen.getByText('£159.98')).toBeInTheDocument();
+    expect(mockedSubmitCheckout).toHaveBeenCalledWith(
+      expect.objectContaining({
+        email: 'alice@example.com',
+        country: 'GB',
+        currency: 'GBP',
+        lines: [{ productId: '11111111-1111-1111-1111-111111111111', qty: 2 }],
+      }),
+    );
+    // REQ-46 precursor: orderId kept in session storage.
+    expect(sessionStorage.getItem('orderId')).toBe(snapshot.id);
+  });
+
+  it('resolves a coupon code to a UUID before submitting (finding #1)', async () => {
+    mockedFetchCatalog.mockResolvedValue(catalog);
+    mockedSubmitCheckout.mockResolvedValue(snapshot);
+    mockedResolveCouponCode.mockResolvedValue({ id: 'coupon-uuid-1234' });
+    render(<App />);
+
+    await screen.findByText('Oak Dining Chair');
+
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText('Email'), 'alice@example.com');
+    await user.click(screen.getByRole('button', { name: 'Increase quantity of Oak Dining Chair' }));
+    await user.type(screen.getByLabelText('Coupon (optional)'), 'ALICE10');
+    await user.click(screen.getByRole('button', { name: 'Place order' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Order confirmed')).toBeInTheDocument();
+    });
+    expect(mockedResolveCouponCode).toHaveBeenCalledWith('ALICE10');
+    expect(mockedSubmitCheckout).toHaveBeenCalledWith(
+      expect.objectContaining({ couponId: 'coupon-uuid-1234' }),
+    );
+  });
+
+  it('shows the generic coupon error when code resolution fails (finding #1)', async () => {
+    mockedFetchCatalog.mockResolvedValue(catalog);
+    mockedSubmitCheckout.mockResolvedValue(snapshot);
+    mockedResolveCouponCode.mockRejectedValue(
+      new Error("This coupon can't be applied to your order."),
+    );
+    render(<App />);
+
+    await screen.findByText('Oak Dining Chair');
+
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText('Email'), 'alice@example.com');
+    await user.click(screen.getByRole('button', { name: 'Increase quantity of Oak Dining Chair' }));
+    await user.type(screen.getByLabelText('Coupon (optional)'), 'BOGUS');
+    await user.click(screen.getByRole('button', { name: 'Place order' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      "This coupon can't be applied to your order.",
+    );
+    // Checkout never submitted — resolution failed first.
+    expect(mockedSubmitCheckout).not.toHaveBeenCalled();
+    expect(screen.queryByText('Order confirmed')).not.toBeInTheDocument();
+  });
+
+  it('prefills country and currency from checkout context as the email is typed (finding #8, REQ-04)', async () => {
+    mockedFetchCatalog.mockResolvedValue(catalog);
+    mockedSubmitCheckout.mockResolvedValue(snapshot);
+    mockedFetchCheckoutContext.mockResolvedValue({ country: 'IE', currency: 'EUR' });
+    render(<App />);
+
+    await screen.findByText('Oak Dining Chair');
+
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText('Email'), 'brendan@example.com');
+
+    await waitFor(() => {
+      expect(mockedFetchCheckoutContext).toHaveBeenCalledWith('brendan@example.com');
+    });
+    // The selects are prefilled with the customer defaults but stay editable.
+    await waitFor(() => {
+      expect(screen.getByLabelText('Delivery country')).toHaveValue('IE');
+      expect(screen.getByLabelText('Currency')).toHaveValue('EUR');
+    });
+    expect(mockedSubmitCheckout).not.toHaveBeenCalled();
+  });
+
+  it('shows the generic identity error inline when checkout fails (REQ-03)', async () => {
+    mockedFetchCatalog.mockResolvedValue(catalog);
+    mockedSubmitCheckout.mockRejectedValue(
+      new Error('No customer record matches that email.'),
+    );
+    render(<App />);
+
+    await screen.findByText('Oak Dining Chair');
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText('Email'), 'ghost@example.com');
+    await user.click(screen.getByRole('button', { name: 'Increase quantity of Oak Dining Chair' }));
+    await user.click(screen.getByRole('button', { name: 'Place order' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'No customer record matches that email.',
+    );
+    // Still on the checkout phase — no confirmation rendered.
+    expect(screen.queryByText('Order confirmed')).not.toBeInTheDocument();
+  });
+});
