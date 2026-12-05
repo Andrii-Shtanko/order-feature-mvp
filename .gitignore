@@ -1,0 +1,3 @@
+node_modules/
+.bmad-output/tmp/
+.DS_Store
