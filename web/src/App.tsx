@@ -29,6 +29,7 @@ import AdminOrderDetail from './features/admin/AdminOrderDetail';
 import { useAdminSession } from './features/admin/useAdminSession';
 import ErrorBanner from './components/ErrorBanner';
 import EmailGate from './components/EmailGate';
+import { useMailboxNotifications } from './hooks/useMailboxNotifications';
 
 /**
  * App shell for the buyer flow: catalog -> checkout -> order review, plus
@@ -80,6 +81,10 @@ export default function App() {
       return null;
     }
   });
+
+  // New-mail toast: polls the session-scoped mailbox while the buyer is
+  // signed in — admin transitions and payment confirmations pop a toast.
+  const { toast, dismissToast } = useMailboxNotifications(buyerEmail ?? undefined);
 
   const handleGateSubmit = useCallback((email: string) => {
     setBuyerEmail(email);
@@ -383,6 +388,23 @@ export default function App() {
 
   return (
     <main className="mx-auto max-w-page px-4 py-8 sm:px-6">
+      {toast && (
+        <div
+          role="status"
+          className="bg-accent fixed bottom-4 left-1/2 z-50 -translate-x-1/2 rounded-md px-4 py-2 text-sm font-medium text-white shadow-md"
+        >
+          <div className="flex items-center gap-3">
+            <span>{toast}</span>
+            <button
+              type="button"
+              onClick={dismissToast}
+              className="text-xs underline opacity-80 hover:opacity-100"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
       {nav}
       <h1 className="text-text-primary mb-8 text-[24px] font-semibold">Catalog</h1>
 
