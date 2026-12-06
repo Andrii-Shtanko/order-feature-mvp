@@ -192,6 +192,62 @@ describe('S3 admin API (integration)', () => {
       expect(second.body.paymentStatus).toBe('paid');
     });
 
+    it('queues a status-change notification intent per admin transition (deliverable by the worker)', async () => {
+      const paid = await createPaidOrder();
+      const token = await login();
+
+      const res = await request(createApp())
+        .post(`/admin/orders/${paid.id}/transitions`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ to: 'processing' });
+      expect(res.status).toBe(200);
+
+      // One order_status_changed intent per admin transition, written in the
+      // same transaction as the status change itself.
+      const intents = await getPool().query<{ kind: string; order_id: string; payment_id: null }>(
+        `SELECT kind, order_id, payment_id FROM notification_intents
+         WHERE order_id = $1 AND kind = 'order_status_changed'`,
+        [paid.id],
+      );
+      expect(intents.rows).toHaveLength(1);
+      expect(intents.rows[0]!.order_id).toBe(paid.id);
+      expect(intents.rows[0]!.payment_id).toBeNull();
+    });
+
+    it('delivers the status-change letter to the buyer mailbox on the next worker tick', async () => {
+      const { notificationService, PostgresMailboxTransport } = await import(
+        '../notifications/service'
+      );
+      const paid = await createPaidOrder();
+      const token = await login();
+
+      await request(createApp())
+        .post(`/admin/orders/${paid.id}/transitions`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ to: 'processing' });
+      await request(createApp())
+        .post(`/admin/orders/${paid.id}/transitions`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ to: 'completed' });
+
+      const notifications = notificationService(getPool(), new PostgresMailboxTransport(getPool()));
+      expect(await notifications.tick()).toBeGreaterThanOrEqual(2);
+
+      const letters = await getPool().query<{ to_email: string; body: string }>(
+        `SELECT m.to_email, m.body FROM mailbox_messages m
+         JOIN notification_intents ni ON ni.id = m.intent_id
+         WHERE ni.order_id = $1 AND ni.kind = 'order_status_changed'
+         ORDER BY m.delivered_at`,
+        [paid.id],
+      );
+      expect(letters.rows).toHaveLength(2);
+      expect(letters.rows[0]!.to_email).toBe(aliceEmail);
+      expect(letters.rows[0]!.body).toContain('being prepared');
+      expect(letters.rows[1]!.body).toContain('completed');
+      // The buyer-facing letter identifies the order.
+      expect(letters.rows[0]!.body).toContain(paid.id.slice(0, 8));
+    });
+
     it('rejects a processing transition on an unpaid pending order (REQ-44)', async () => {
       const order = await createPendingOrder();
       const token = await login();

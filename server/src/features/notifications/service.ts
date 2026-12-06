@@ -51,6 +51,20 @@ export function composeEmailBody(input: {
   );
 }
 
+const STATUS_LINES: Record<string, string> = {
+  processing: 'Your order is now being prepared.',
+  completed: 'Your order has been completed. Thank you!',
+};
+
+/** Composes the status-change-email body an admin transition sends. */
+export function composeStatusEmailBody(input: {
+  orderId: string;
+  status: string;
+}): string {
+  const what = STATUS_LINES[input.status] ?? `Your order status changed to ${input.status}.`;
+  return `Order ${input.orderId.slice(0, 8)} update.\n${what}`;
+}
+
 export class NotificationService {
   constructor(
     private readonly pool: Pool,
@@ -85,17 +99,26 @@ export class NotificationService {
     try {
       await client.query('BEGIN');
 
-      const claimed = await client.query<{ intent_id: string; order_id: string }>(
-        `SELECT ni.id AS intent_id, p.order_id
+      // Claim the oldest queued intent of either kind: payment-backed
+      // intents resolve their order through the payment; status-change
+      // intents carry order_id directly (migration 0004).
+      const claimed = await client.query<{
+        intent_id: string;
+        kind: string;
+        order_id: string | null;
+        status_at_creation: string | null;
+      }>(
+        `SELECT ni.id AS intent_id, ni.kind, ni.status_at_creation,
+                COALESCE(p.order_id, ni.order_id) AS order_id
          FROM notification_intents ni
-         JOIN payments p ON p.id = ni.payment_id
+         LEFT JOIN payments p ON p.id = ni.payment_id
          WHERE ni.status = 'queued'
          ORDER BY ni.created_at
          FOR UPDATE OF ni SKIP LOCKED
          LIMIT 1`,
       );
       const row = claimed.rows[0];
-      if (!row) {
+      if (!row || !row.order_id) {
         await client.query('ROLLBACK');
         return false;
       }
@@ -105,8 +128,9 @@ export class NotificationService {
         email: string;
         currency: string;
         total: string | null;
+        status: string;
       }>(
-        `SELECT c.email, o.currency,
+        `SELECT c.email, o.currency, o.status,
                 (SELECT SUM(ol.line_total) FROM order_lines ol WHERE ol.order_id = o.id) AS total
          FROM orders o
          JOIN customers c ON c.id = o.customer_id
@@ -122,15 +146,26 @@ export class NotificationService {
          ORDER BY ol.id`,
         [row.order_id],
       );
-      const message = {
-        to: info.email,
-        body: composeEmailBody({
-          orderId: row.order_id,
-          total: Number(info.total ?? 0).toFixed(2),
-          currency: info.currency,
-          lines: lines.rows,
-        }),
-      };
+      // The status-change letter reports the transition captured at intent
+      // creation — by delivery time the order may have moved on again.
+      const message =
+        row.kind === 'order_status_changed'
+          ? {
+              to: info.email,
+              body: composeStatusEmailBody({
+                orderId: row.order_id,
+                status: row.status_at_creation ?? info.status,
+              }),
+            }
+          : {
+              to: info.email,
+              body: composeEmailBody({
+                orderId: row.order_id,
+                total: Number(info.total ?? 0).toFixed(2),
+                currency: info.currency,
+                lines: lines.rows,
+              }),
+            };
 
       // REQ-36: a throwing transport models a temporary delivery failure —
       // the ROLLBACK below leaves the intent queued for the next tick, and

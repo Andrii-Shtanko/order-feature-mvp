@@ -171,6 +171,17 @@ export class OrdersService {
          VALUES ($1, $2, $3, now(), 'admin')`,
         [orderId, from, to],
       );
+      // Status-change notification (outbox): only transitions the buyer
+      // cares about — 'processing' and 'completed' (the payment letter
+      // already covered becoming 'paid'). Written in the same transaction
+      // as the status change so the letter can never be lost silently.
+      if (to === 'processing' || to === 'completed') {
+        await client.query(
+          `INSERT INTO notification_intents (kind, order_id, status_at_creation, status)
+           VALUES ('order_status_changed', $1, $2, 'queued')`,
+          [orderId, to],
+        );
+      }
       return this.getForAdminWithClient(client, orderId);
     });
   }
