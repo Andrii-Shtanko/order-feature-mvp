@@ -4,8 +4,8 @@ import { badRequest, unprocessable } from '../../http/errors';
 /**
  * Payload validation for POST /orders. Rejects malformed bodies early with
  * 400; domain rejections (country outside GB/IE, bad currency, non-positive
- * qty) return 422 per the I/O matrix. No amount fields exist on the payload
- * at all — INV-4 by construction.
+ * or over-limit qty) return 422 per the I/O matrix. No amount fields exist
+ * on the payload at all — INV-4 by construction.
  */
 
 export interface ValidatedCheckoutLine {
@@ -20,6 +20,13 @@ export interface ValidatedCheckout {
   couponId: string | null;
   lines: ValidatedCheckoutLine[];
 }
+
+/**
+ * Demo upper bound on per-line quantity (B.12): far above any realistic demo
+ * basket (largest stocked fixture is 40 units) but safely below the INTEGER
+ * range of order_lines.qty, so qty=2^31 is a 422 instead of a 500 overflow.
+ */
+const MAX_QTY = 999;
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
@@ -75,7 +82,7 @@ export function validateCheckout(body: unknown): ValidatedCheckout {
       throw unprocessable(`Line ${index + 1} references an unknown product.`);
     }
     const qty = line.qty;
-    if (typeof qty !== 'number' || !Number.isInteger(qty) || qty <= 0) {
+    if (typeof qty !== 'number' || !Number.isInteger(qty) || qty <= 0 || qty > MAX_QTY) {
       throw unprocessable(`Line ${index + 1} has an invalid quantity.`);
     }
     return { productId: line.productId, qty };

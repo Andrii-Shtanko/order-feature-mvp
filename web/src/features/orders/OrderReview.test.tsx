@@ -51,6 +51,7 @@ const pendingSnapshot: OrderSnapshotDto = {
   vatTotal: 32,
   total: 191.98,
   delivery: 0,
+  refundRequested: false,
   createdAt: new Date(Date.now()).toISOString(),
   expiresAt: new Date(Date.now() + 9 * 60_000).toISOString(),
 };
@@ -251,6 +252,15 @@ describe('OrderReview', () => {
     sessionStorage.setItem('orderId', pendingSnapshot.id);
     render(<OrderReview order={pendingSnapshot} refetch={jest.fn()} />);
     expect(screen.queryByTestId('request-refund')).not.toBeInTheDocument();
+  });
+
+  it('hides the refund button when the snapshot says a refund was already requested (B.15 reload fix)', () => {
+    sessionStorage.setItem('orderId', paidSnapshot.id);
+    const requested: OrderSnapshotDto = { ...paidSnapshot, refundRequested: true };
+    render(<OrderReview order={requested} refetch={jest.fn()} />);
+
+    expect(screen.queryByTestId('request-refund')).not.toBeInTheDocument();
+    expect(screen.getByTestId('refund-requested-note')).toBeInTheDocument();
   });
 
   it('is read-only once the payment is Refunded (REQ-52, INV-11)', async () => {

@@ -26,6 +26,8 @@ import Mailbox from './features/mailbox/Mailbox';
 import AdminLogin from './features/admin/AdminLogin';
 import AdminOrders from './features/admin/AdminOrders';
 import AdminOrderDetail from './features/admin/AdminOrderDetail';
+import { useAdminSession } from './features/admin/useAdminSession';
+import ErrorBanner from './components/ErrorBanner';
 
 /**
  * App shell for the buyer flow: catalog -> checkout -> order review, plus
@@ -51,7 +53,9 @@ export default function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [quantities, setQuantities] = useState<Record<string, number>>({});
   const [order, setOrder] = useState<OrderSnapshotDto | null>(null);
-  const [adminToken, setAdminToken] = useState<string | null>(null);
+  // C.20: the admin bearer token + the AuthError fallback pattern live in
+  // the useAdminSession hook; phases stay here in App.
+  const { adminToken, setAdminToken, handleAdminError } = useAdminSession();
   const [adminOrders, setAdminOrders] = useState<AdminOrderListItemDto[] | null>(null);
   const [adminDetail, setAdminDetail] = useState<AdminOrderDetailDto | null>(null);
   const [adminError, setAdminError] = useState<string | null>(null);
@@ -121,12 +125,15 @@ export default function App() {
 
   // --- Admin flow handlers (S3) ---------------------------------------------
 
-  const handleAdminLogin = useCallback((token: string) => {
-    setAdminToken(token);
-    setAdminError(null);
-    setAdminOrders(null);
-    setPhase('admin-orders');
-  }, []);
+  const handleAdminLogin = useCallback(
+    (token: string) => {
+      setAdminToken(token);
+      setAdminError(null);
+      setAdminOrders(null);
+      setPhase('admin-orders');
+    },
+    [setAdminToken],
+  );
 
   const loadAdminOrders = useCallback(async (token: string) => {
     setAdminError(null);
@@ -134,15 +141,16 @@ export default function App() {
       const data = await fetchAdminOrders(token);
       setAdminOrders(data.orders);
     } catch (err) {
+      // AuthError (401) resets the token inside the hook — the effect below
+      // and the Admin nav both read adminToken, so the login phase follows.
+      handleAdminError(err, (e) =>
+        setAdminError(e instanceof Error ? e.message : 'Something went wrong. Please try again.'),
+      );
       if (err instanceof AuthError) {
-        // INV-5: back to login — token invalid or expired.
-        setAdminToken(null);
         setPhase('admin-login');
-        return;
       }
-      setAdminError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
     }
-  }, []);
+  }, [handleAdminError]);
 
   const openAdminOrder = useCallback(
     async (orderId: string) => {
@@ -156,17 +164,15 @@ export default function App() {
         setAdminDetail(detail);
         setPhase('admin-order');
       } catch (err) {
-        if (err instanceof AuthError) {
-          setAdminToken(null);
-          setPhase('admin-login');
-          return;
-        }
-        setAdminError(
-          err instanceof Error ? err.message : 'Something went wrong. Please try again.',
+        handleAdminError(err, (e) =>
+          setAdminError(e instanceof Error ? e.message : 'Something went wrong. Please try again.'),
         );
+        if (err instanceof AuthError) {
+          setPhase('admin-login');
+        }
       }
     },
-    [adminToken],
+    [adminToken, handleAdminError],
   );
 
   const handleAdminTransition = useCallback(
@@ -177,17 +183,15 @@ export default function App() {
         const fresh = await submitAdminTransition(adminToken, adminDetail.id, to);
         setAdminDetail(fresh);
       } catch (err) {
-        if (err instanceof AuthError) {
-          setAdminToken(null);
-          setPhase('admin-login');
-          return;
-        }
-        setAdminError(
-          err instanceof Error ? err.message : 'Something went wrong. Please try again.',
+        handleAdminError(err, (e) =>
+          setAdminError(e instanceof Error ? e.message : 'Something went wrong. Please try again.'),
         );
+        if (err instanceof AuthError) {
+          setPhase('admin-login');
+        }
       }
     },
-    [adminToken, adminDetail],
+    [adminToken, adminDetail, handleAdminError],
   );
 
   const handleAdminConfirmRefund = useCallback(async () => {
@@ -198,16 +202,14 @@ export default function App() {
       const fresh = await fetchAdminOrder(adminToken, adminDetail.id);
       setAdminDetail(fresh);
     } catch (err) {
-      if (err instanceof AuthError) {
-        setAdminToken(null);
-        setPhase('admin-login');
-        return;
-      }
-      setAdminError(
-        err instanceof Error ? err.message : 'Something went wrong. Please try again.',
+      handleAdminError(err, (e) =>
+        setAdminError(e instanceof Error ? e.message : 'Something went wrong. Please try again.'),
       );
+      if (err instanceof AuthError) {
+        setPhase('admin-login');
+      }
     }
-  }, [adminToken, adminDetail]);
+  }, [adminToken, adminDetail, handleAdminError]);
 
   // Load the admin list when entering the list phase (and after login).
   useEffect(() => {
@@ -266,14 +268,7 @@ export default function App() {
     return (
       <main className="mx-auto max-w-page px-4 py-8 sm:px-6">
         {nav}
-        {adminError && (
-          <div
-            role="alert"
-            className="rounded-md border border-status-expired bg-status-expired/10 mb-6 px-4 py-3 text-sm text-status-expired"
-          >
-            {adminError}
-          </div>
-        )}
+        {adminError && <ErrorBanner message={adminError} />}
         {!adminOrders && !adminError && (
           <div aria-busy="true" className="space-y-3">
             {[1, 2, 3].map((n) => (
@@ -290,14 +285,7 @@ export default function App() {
     return (
       <main className="mx-auto max-w-page px-4 py-8 sm:px-6">
         {nav}
-        {adminError && (
-          <div
-            role="alert"
-            className="rounded-md border border-status-expired bg-status-expired/10 mb-6 px-4 py-3 text-sm text-status-expired"
-          >
-            {adminError}
-          </div>
-        )}
+        {adminError && <ErrorBanner message={adminError} />}
         <AdminOrderDetail
           order={adminDetail}
           onTransition={handleAdminTransition}
@@ -321,11 +309,7 @@ export default function App() {
       {nav}
       <h1 className="text-text-primary mb-8 text-[24px] font-semibold">Catalog</h1>
 
-      {loadError && (
-        <div role="alert" className="rounded-md border border-status-expired bg-status-expired/10 mb-6 px-4 py-3 text-sm text-status-expired">
-          {loadError}
-        </div>
-      )}
+      {loadError && <ErrorBanner message={loadError} />}
 
       {!catalog && !loadError && (
         <div aria-busy="true" className="space-y-3">

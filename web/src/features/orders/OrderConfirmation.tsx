@@ -1,5 +1,6 @@
 import { OrderSnapshotDto } from '@order-mvp/shared';
-import { formatMoney, STATUS_COLORS } from '../../format';
+import { formatMoney } from '../../format';
+import StatusPill from '../../components/StatusPill';
 
 /**
  * Order confirmation view: renders the 201 checkout snapshot. Every amount
@@ -12,20 +13,12 @@ import { formatMoney, STATUS_COLORS } from '../../format';
  */
 
 export default function OrderConfirmation({ order }: { order: OrderSnapshotDto }) {
-  const statusColor = STATUS_COLORS[order.status] ?? 'bg-surface-raised text-text-secondary';
-  const paymentColor =
-    STATUS_COLORS[order.paymentStatus] ?? 'bg-surface-raised text-text-secondary';
-
   return (
     <section aria-label="Order confirmation" className="space-y-6">
       <div className="flex items-center gap-3">
         <h2 className="text-text-primary text-[24px] font-semibold">Order confirmed</h2>
-        <span className={`rounded-full px-3 py-1 text-xs font-medium ${statusColor}`}>
-          {order.status}
-        </span>
-        <span className={`rounded-full px-3 py-1 text-xs font-medium ${paymentColor}`}>
-          {order.paymentStatus}
-        </span>
+        <StatusPill label={order.status} status={order.status} />
+        <StatusPill label={order.paymentStatus} status={order.paymentStatus} />
       </div>
       {order.paymentStatus === 'refunded' && (
         <p className="text-status-refunded text-sm" data-testid="confirmation-refunded-note">
@@ -34,8 +27,11 @@ export default function OrderConfirmation({ order }: { order: OrderSnapshotDto }
       )}
 
       <div className="border-border-default divide-border-default divide-y rounded-md border">
-        {order.lines.map((line) => (
-          <div key={line.productId} className="flex items-start justify-between px-4 py-3">
+        {order.lines.map((line, index) => (
+          <div
+            key={`${line.productId}-${index}`}
+            className="flex items-start justify-between px-4 py-3"
+          >
             <div>
               <p className="text-text-primary text-sm font-medium">{line.name}</p>
               <p className="font-mono text-text-secondary text-xs">

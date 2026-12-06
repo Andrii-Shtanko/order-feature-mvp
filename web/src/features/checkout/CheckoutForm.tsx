@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
 import {
   CheckoutRequestDto,
   Country,
@@ -43,12 +43,17 @@ export default function CheckoutForm({
   const [couponCode, setCouponCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // B.16: a manual country/currency selection wins over the prefill — the
+  // ref is read inside the debounced callback, so a change made while a
+  // prefill request is in flight is still respected.
+  const selectsDirtyRef = useRef(false);
 
   const selected = products.filter((p) => (quantities[p.id] ?? 0) > 0);
 
   // REQ-04 prefill: as the email settles (debounced), load the customer's
   // delivery defaults and prefill the selects. The selects stay fully
-  // editable — a prefill is a default, never a lock.
+  // editable — a prefill is a default, never a lock, and a manual choice
+  // (selectsDirtyRef) is never overwritten.
   useEffect(() => {
     const trimmed = email.trim();
     if (trimmed === '') return undefined;
@@ -56,7 +61,7 @@ export default function CheckoutForm({
     const timer = setTimeout(() => {
       fetchCheckoutContext(trimmed)
         .then((context) => {
-          if (!cancelled) {
+          if (!cancelled && !selectsDirtyRef.current) {
             setCountry(context.country);
             setCurrency(context.currency);
           }
@@ -132,7 +137,10 @@ export default function CheckoutForm({
           <select
             id="country"
             value={country}
-            onChange={(e) => setCountry(e.target.value as Country)}
+            onChange={(e) => {
+              selectsDirtyRef.current = true;
+              setCountry(e.target.value as Country);
+            }}
             className="border-border-default w-full rounded-sm border px-3 py-2 text-sm"
           >
             {COUNTRIES.map((c) => (
@@ -149,7 +157,10 @@ export default function CheckoutForm({
           <select
             id="currency"
             value={currency}
-            onChange={(e) => setCurrency(e.target.value as Currency)}
+            onChange={(e) => {
+              selectsDirtyRef.current = true;
+              setCurrency(e.target.value as Currency);
+            }}
             className="border-border-default w-full rounded-sm border px-3 py-2 text-sm"
           >
             {CURRENCIES.map((c) => (

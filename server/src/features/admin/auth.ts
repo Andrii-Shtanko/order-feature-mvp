@@ -9,7 +9,8 @@ import { unauthorized } from '../../http/errors';
  * `POST /admin/login` exchanges the demo credentials from server config for
  * an opaque, cryptographically random bearer token held in an in-memory Map.
  * `requireAdmin` rejects any `/admin/*` call without a valid bearer token
- * with a generic 401 (no detail about which part failed).
+ * with a generic 401 (no detail about which part failed). Sessions carry a
+ * 24h TTL (B.9) — long enough for any demo session, but finite.
  *
  * MVP scope (plan Design Notes): tokens live in this process only — the
  * docker-compose deployment runs a single API instance, so restarts log
@@ -22,6 +23,14 @@ interface AdminSession {
 }
 
 const sessions = new Map<string, AdminSession>();
+
+/** Sessions older than this are rejected and evicted (B.9). */
+const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+
+/** TTL check, factored out so tests can drive expiry without waiting. */
+function isExpired(session: AdminSession, now: number): boolean {
+  return now - session.createdAt.getTime() >= SESSION_TTL_MS;
+}
 
 /** 401 helper: generic message, never leaks whether the username existed. */
 function loginFailed(): never {
@@ -41,12 +50,21 @@ export function adminLogin(username: unknown, password: unknown): { token: strin
   return { token };
 }
 
-/** True when the request carries a bearer token issued by adminLogin. */
+/**
+ * True when the request carries a bearer token issued by adminLogin that is
+ * still within the 24h TTL (B.9); expired sessions are evicted on sight.
+ */
 export function isAdminTokenValid(header: string | undefined): boolean {
   if (!header) return false;
   const match = /^Bearer\s+(.+)$/i.exec(header.trim());
   if (!match) return false;
-  return sessions.has(match[1]!);
+  const session = sessions.get(match[1]!);
+  if (!session) return false;
+  if (isExpired(session, Date.now())) {
+    sessions.delete(match[1]!);
+    return false;
+  }
+  return true;
 }
 
 /**

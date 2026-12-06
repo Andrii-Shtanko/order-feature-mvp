@@ -78,6 +78,12 @@ export interface OrderSnapshotDto {
   total: number;
   /** Always 0 in this MVP (REQ-23). */
   delivery: number;
+  /**
+   * True once the buyer has requested a full refund on the order's payment
+   * (B.15). Sourced from `payments.refund_requested_at IS NOT NULL` so the
+   * buyer review screen stays correct after a reload.
+   */
+  refundRequested: boolean;
   /** ISO-8601 timestamp of order creation. */
   createdAt: string;
   /** ISO-8601; createdAt + 10 minutes (REQ-25, INV-2). */

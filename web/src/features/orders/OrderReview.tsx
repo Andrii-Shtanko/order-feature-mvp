@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { OrderSnapshotDto, PaymentOutcome } from '@order-mvp/shared';
 import { payOrder, requestRefund } from '../../api';
-import { formatMoney, STATUS_COLORS } from '../../format';
+import { formatMoney } from '../../format';
+import StatusPill from '../../components/StatusPill';
 
 /**
  * Order review screen (S2/S3) — EXPERIENCE.md keyframes K0–K2c:
@@ -53,7 +54,12 @@ export default function OrderReview({ order, refetch }: OrderReviewProps) {
   // Optimistic marker for this session's refund request — the server flag
   // is authoritative; the buyer view of the refund state itself is the
   // paymentStatus (`Refunded`) from a refetched snapshot.
-  const [refundRequested, setRefundRequested] = useState(false);
+  // B.15: the server snapshot carries `refundRequested`, so a reload (or a
+  // refetch) restores the requested state instead of re-rendering the
+  // button. The local flag only flips optimistically after our own request
+  // succeeds, until the next snapshot lands.
+  const [refundRequestedLocal, setRefundRequestedLocal] = useState(false);
+  const refundRequested = refundRequestedLocal || snapshot.refundRequested === true;
   // Latest refetch fn, read through a ref so its changing identity never
   // lands in the effect's dependency list.
   const refetchRef = useRef(refetch);
@@ -140,7 +146,7 @@ export default function OrderReview({ order, refetch }: OrderReviewProps) {
     setRefundRequesting(true);
     try {
       await requestRefund(snapshot.id);
-      setRefundRequested(true);
+      setRefundRequestedLocal(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
     } finally {
@@ -150,7 +156,6 @@ export default function OrderReview({ order, refetch }: OrderReviewProps) {
 
   const isPaid = snapshot.paymentStatus === 'paid' || snapshot.status === 'paid';
   const isExpired = snapshot.status === 'expired';
-  const statusColor = STATUS_COLORS[snapshot.status] ?? 'bg-surface-raised text-text-secondary';
 
   return (
     <section aria-label="Order review" className="space-y-6">
@@ -171,9 +176,7 @@ export default function OrderReview({ order, refetch }: OrderReviewProps) {
               {expiredLocally ? '0:00' : formatCountdown(msRemaining)}
             </span>
           )}
-          <span className={`rounded-full px-3 py-1 text-xs font-medium ${statusColor}`}>
-            {snapshot.status}
-          </span>
+          <StatusPill label={snapshot.status} status={snapshot.status} />
         </div>
       </div>
 
@@ -194,8 +197,11 @@ export default function OrderReview({ order, refetch }: OrderReviewProps) {
       )}
 
       <div className="divide-border-default divide-border-default rounded-md border">
-        {snapshot.lines.map((line) => (
-          <div key={line.productId} className="flex items-start justify-between px-4 py-3">
+        {snapshot.lines.map((line, index) => (
+          <div
+            key={`${line.productId}-${index}`}
+            className="flex items-start justify-between px-4 py-3"
+          >
             <div>
               <p className="text-text-primary text-sm font-medium">{line.name}</p>
               <p className="font-mono text-text-secondary text-xs">

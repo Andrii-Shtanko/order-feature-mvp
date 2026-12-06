@@ -81,6 +81,7 @@ export class NotificationService {
    */
   private async deliverNextQueued(): Promise<boolean> {
     const client = await this.pool.connect();
+    let currentIntentId: string | null = null;
     try {
       await client.query('BEGIN');
 
@@ -98,6 +99,7 @@ export class NotificationService {
         await client.query('ROLLBACK');
         return false;
       }
+      currentIntentId = row.intent_id;
 
       const detail = await client.query<{
         email: string;
@@ -151,8 +153,14 @@ export class NotificationService {
 
       await client.query('COMMIT');
       return true;
-    } catch {
-      // Temporary delivery failure: roll back, stay queued, retry next tick.
+    } catch (err) {
+      // Temporary delivery failure (B.10): roll back, stay queued, retry on
+      // the next tick — but never swallow the error silently; the intent id
+      // is logged so a poison intent can be traced.
+      console.error(
+        `[notifications] delivery failed for intent ${currentIntentId ?? 'unknown'}:`,
+        err,
+      );
       await client.query('ROLLBACK');
       return false;
     } finally {

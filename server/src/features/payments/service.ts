@@ -1,13 +1,12 @@
 import { Pool, PoolClient } from 'pg';
 import {
-  Country,
-  Currency,
   OrderSnapshotDto,
   PaymentStatus,
 } from '@order-mvp/shared';
 import { withTransaction } from '../../db/pool';
 import { conflict, notFound, unprocessable } from '../../http/errors';
 import { Clock } from '../../time/clock';
+import { mapOrderSnapshotFromDb, OrderHeaderDbRow } from '../shared/order-snapshot';
 
 /**
  * Payment service (S2) — the simulated payment seam.
@@ -31,10 +30,7 @@ const PAYMENT_EXPIRED_MESSAGE =
 const PAYMENT_ALREADY_PAID_MESSAGE =
   'This order has already been paid.';
 
-interface OrderRow {
-  id: string;
-  customer_id: string;
-  email: string;
+export interface OrderRow extends OrderHeaderDbRow {
   country: string;
   currency: string;
   status: string;
@@ -104,6 +100,7 @@ export class PaymentService {
       await this.assertPayable(orderId);
       throw unprocessable(PAYMENT_FAILED_MESSAGE);
     }
+
     return withTransaction((client) => this.payInTransaction(client, orderId));
   }
 
@@ -143,7 +140,7 @@ export class PaymentService {
       [orderId],
     );
     if (existingPayment.rows.length > 0) {
-      return this.snapshotFor(client, order, existingPayment.rows[0]!.status);
+      return this.snapshotFor(client, order, existingPayment.rows[0]!.status as PaymentStatus);
     }
 
     // INV-3 deadline check against the injected clock — the deadline is
@@ -350,7 +347,7 @@ export class PaymentService {
   private async snapshotFor(
     client: PoolClient,
     order: OrderRow,
-    recordedPaymentStatus: string,
+    recordedPaymentStatus: PaymentStatus,
   ): Promise<OrderSnapshotDto> {
     const linesResult = await client.query<LineRow>(
       `SELECT ol.product_id, p.name, p.category, ol.qty, ol.qty_in_stock,
@@ -361,48 +358,28 @@ export class PaymentService {
        ORDER BY ol.id`,
       [order.id],
     );
-    const lines = linesResult.rows.map((row) => ({
-      productId: row.product_id,
-      name: row.name,
-      category: row.category,
-      qty: row.qty,
-      qtyInStock: row.qty_in_stock,
-      backorderedQty: row.backordered_qty,
-      currency: order.currency as OrderSnapshotDto['currency'],
-      unitPrice: Number(row.unit_price),
-      discount: Number(row.discount),
-      vat: Number(row.vat),
-      lineTotal: Number(row.line_total),
-    }));
 
     // Report the recorded state, never a hardcoded one: the order status is
     // whatever the order actually is (it may have moved on to
     // processing/completed via S3), and the payment status comes from the
     // payments row ('paid' or 'refunded') — consistent with GET /orders/:id.
     const paymentStatus = recordedPaymentStatus as OrderSnapshotDto['paymentStatus'];
-    return {
-      id: order.id,
-      customerId: order.customer_id,
-      email: order.email,
-      country: order.country as Country,
-      currency: order.currency as Currency,
-      status: order.status as OrderSnapshotDto['status'],
+
+    // B.15: the buyer snapshot carries the refund flag from the payment row
+    // this seam is built on (null-safe: a pending payment has no request).
+    const refundResult = await client.query<{ refund_requested: boolean }>(
+      `SELECT (refund_requested_at IS NOT NULL) AS refund_requested
+       FROM payments
+       WHERE order_id = $1 AND status IN ('paid', 'refunded')`,
+      [order.id],
+    );
+
+    return mapOrderSnapshotFromDb({
+      order,
+      lines: linesResult.rows,
       paymentStatus,
-      couponId: order.coupon_id,
-      couponCode: order.coupon_code,
-      lines,
-      // Server-owned snapshot amounts recomputed from the frozen order
-      // lines (INV-4) — never from client input.
-      subtotal: Number(
-        lines.reduce((sum, l) => sum + Number((l.unitPrice * l.qty).toFixed(2)), 0).toFixed(2),
-      ),
-      discountTotal: Number(lines.reduce((sum, l) => sum + l.discount, 0).toFixed(2)),
-      vatTotal: Number(lines.reduce((sum, l) => sum + l.vat, 0).toFixed(2)),
-      total: Number(lines.reduce((sum, l) => sum + l.lineTotal, 0).toFixed(2)),
-      delivery: 0,
-      createdAt: order.created_at.toISOString(),
-      expiresAt: order.expires_at.toISOString(),
-    };
+      refundRequested: refundResult.rows[0]?.refund_requested ?? false,
+    });
   }
 }
 

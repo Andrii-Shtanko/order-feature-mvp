@@ -7,50 +7,33 @@
  *   docker compose up -d postgres
  */
 
-process.env.DATABASE_URL =
-  process.env.DATABASE_URL ?? 'postgres://order_mvp:order_mvp@localhost:5432/order_mvp';
-
 import request from 'supertest';
-import { Pool } from 'pg';
 import { createApp } from '../../index';
-import { seed, FixtureRef } from '../../db/seed';
-import { runMigrationsInSchema } from '../../db/test-migrate';
-
-jest.setTimeout(30000);
+import { seed } from '../../db/seed';
+import { createIntegrationHarness, IntegrationHarness } from '../../testing/harness';
 
 describe('S1 API (integration)', () => {
-  let adminPool: Pool;
-  let refs: FixtureRef;
-  const schema = `test_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
+  let harness: IntegrationHarness;
 
+  // This suite drives its own fixtures: the oak-chair payload plus SQL-level
+  // product/coupon surgery in the stock and coupon cases below.
+  const adminPool = () => harness.pool();
+
+  const refs = () => harness.refs;
   const aliceEmail = 'alice@example.com';
 
-  const checkoutPayload = (overrides: Record<string, unknown> = {}) => ({
-    email: aliceEmail,
-    country: 'GB',
-    currency: 'GBP',
-    lines: [{ productId: refs['product:oak-chair'], qty: 2 }],
-    ...overrides,
-  });
+  const checkoutPayload = (overrides: Record<string, unknown> = {}) =>
+    harness.checkoutPayload({
+      lines: [{ productId: refs()['product:oak-chair'], qty: 2 }],
+      ...overrides,
+    });
 
   beforeAll(async () => {
-    process.env.PG_SEARCH_PATH = schema;
-    // The admin pool pins the schema per connection (not via ALTER
-    // DATABASE) so parallel jest workers running other spec files never
-    // interfere with this suite's schema.
-    adminPool = new Pool({
-      connectionString: process.env.DATABASE_URL,
-      options: `-c search_path=${schema}`,
-    });
-    await adminPool.query(`CREATE SCHEMA IF NOT EXISTS ${schema}`);
-    await runMigrationsInSchema(adminPool, schema);
-    refs = await seed(adminPool);
+    harness = await createIntegrationHarness({ schemaPrefix: 'test' });
   });
 
   afterAll(async () => {
-    await adminPool.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
-    await adminPool.end();
-    delete process.env.PG_SEARCH_PATH;
+    await harness.teardown();
   });
 
   // ---------- REQ-01: catalog ----------
@@ -139,7 +122,7 @@ describe('S1 API (integration)', () => {
     it('resolves an existing coupon code to its UUID', async () => {
       const res = await request(createApp()).get('/coupons/ALICE10');
       expect(res.status).toBe(200);
-      expect(res.body).toEqual({ id: refs['coupon:alice-furniture'] });
+      expect(res.body).toEqual({ id: refs()['coupon:alice-furniture'] });
     });
 
     it('returns a generic 404 for an unknown code without revealing more', async () => {
@@ -186,7 +169,7 @@ describe('S1 API (integration)', () => {
         .post('/orders')
         .send(
           checkoutPayload({
-            lines: [{ productId: refs['product:eur-only-lamp'], qty: 1 }],
+            lines: [{ productId: refs()['product:eur-only-lamp'], qty: 1 }],
           }),
         );
       expect(res.status).toBe(422);
@@ -200,22 +183,22 @@ describe('S1 API (integration)', () => {
       // The schema guards stock at the DB level (NOT NULL + CHECK stock >= 0),
       // so drop the check in the test schema to plant malformed data and prove
       // the application-level REQ-07 guard still fires.
-      await adminPool.query(
+      await adminPool().query(
         'ALTER TABLE products DROP CONSTRAINT IF EXISTS products_stock_check',
       );
-      await adminPool.query('UPDATE products SET stock = -5 WHERE id = $1', [
-        refs['product:oak-chair'],
+      await adminPool().query('UPDATE products SET stock = -5 WHERE id = $1', [
+        refs()['product:oak-chair'],
       ]);
       const res = await request(createApp())
         .post('/orders')
-        .send(checkoutPayload({ lines: [{ productId: refs['product:oak-chair'], qty: 1 }] }));
+        .send(checkoutPayload({ lines: [{ productId: refs()['product:oak-chair'], qty: 1 }] }));
       expect(res.status).toBe(422);
       expect(res.body.error).toContain('invalid stock data');
       // Restore the fixture record and the guard for the remaining cases.
-      await adminPool.query('UPDATE products SET stock = 12 WHERE id = $1', [
-        refs['product:oak-chair'],
+      await adminPool().query('UPDATE products SET stock = 12 WHERE id = $1', [
+        refs()['product:oak-chair'],
       ]);
-      await adminPool.query(
+      await adminPool().query(
         'ALTER TABLE products ADD CONSTRAINT products_stock_check CHECK (stock >= 0)',
       );
     });
@@ -223,32 +206,32 @@ describe('S1 API (integration)', () => {
     it('rejects qty above stock when backorder selling is disabled (REQ-08)', async () => {
       const res = await request(createApp())
         .post('/orders')
-        .send(checkoutPayload({ lines: [{ productId: refs['product:oak-chair'], qty: 13 }] }));
+        .send(checkoutPayload({ lines: [{ productId: refs()['product:oak-chair'], qty: 13 }] }));
       expect(res.status).toBe(422);
       expect(res.body.error).toContain('exceeds available stock');
     });
 
     it('reserves in-stock units atomically and decrements products.stock (REQ-09)', async () => {
-      const before = await adminPool.query<{ stock: number }>(
+      const before = await adminPool().query<{ stock: number }>(
         'SELECT stock FROM products WHERE id = $1',
-        [refs['product:walnut-desk']],
+        [refs()['product:walnut-desk']],
       );
       const qty = 2;
       const res = await request(createApp())
         .post('/orders')
-        .send(checkoutPayload({ lines: [{ productId: refs['product:walnut-desk'], qty }] }));
+        .send(checkoutPayload({ lines: [{ productId: refs()['product:walnut-desk'], qty }] }));
       expect(res.status).toBe(201);
       expect(res.body.lines[0]).toMatchObject({ qtyInStock: qty, backorderedQty: 0 });
 
-      const after = await adminPool.query<{ stock: number }>(
+      const after = await adminPool().query<{ stock: number }>(
         'SELECT stock FROM products WHERE id = $1',
-        [refs['product:walnut-desk']],
+        [refs()['product:walnut-desk']],
       );
       expect(after.rows[0]!.stock).toBe(before.rows[0]!.stock - qty);
 
-      const reservations = await adminPool.query(
+      const reservations = await adminPool().query(
         'SELECT qty FROM stock_reservations WHERE order_id = $1 AND product_id = $2',
-        [res.body.id, refs['product:walnut-desk']],
+        [res.body.id, refs()['product:walnut-desk']],
       );
       expect(reservations.rows[0].qty).toBe(qty);
     });
@@ -256,15 +239,15 @@ describe('S1 API (integration)', () => {
     it('accepts excess as backorder when out-of-stock selling is enabled (REQ-10)', async () => {
       const res = await request(createApp())
         .post('/orders')
-        .send(checkoutPayload({ lines: [{ productId: refs['product:usb-hub'], qty: 5 }] }));
+        .send(checkoutPayload({ lines: [{ productId: refs()['product:usb-hub'], qty: 5 }] }));
       expect(res.status).toBe(201);
       expect(res.body.lines[0]).toMatchObject({ qtyInStock: 0, backorderedQty: 5 });
     });
 
     it('keeps recorded stock non-negative on backorder (REQ-11)', async () => {
-      const after = await adminPool.query<{ stock: number }>(
+      const after = await adminPool().query<{ stock: number }>(
         'SELECT stock FROM products WHERE id = $1',
-        [refs['product:usb-hub']],
+        [refs()['product:usb-hub']],
       );
       expect(after.rows[0]!.stock).toBeGreaterThanOrEqual(0);
     });
@@ -277,10 +260,10 @@ describe('S1 API (integration)', () => {
         .post('/orders')
         .send(
           checkoutPayload({
-            couponId: refs['coupon:alice-furniture'],
+            couponId: refs()['coupon:alice-furniture'],
             lines: [
-              { productId: refs['product:oak-chair'], qty: 1 }, // furniture 79.99
-              { productId: refs['product:bt-speaker'], qty: 1 }, // electronics 45.50
+              { productId: refs()['product:oak-chair'], qty: 1 }, // furniture 79.99
+              { productId: refs()['product:bt-speaker'], qty: 1 }, // electronics 45.50
             ],
           }),
         );
@@ -299,10 +282,10 @@ describe('S1 API (integration)', () => {
         .post('/orders')
         .send(
           checkoutPayload({
-            couponId: refs['coupon:all-items'],
+            couponId: refs()['coupon:all-items'],
             lines: [
-              { productId: refs['product:oak-chair'], qty: 1 },
-              { productId: refs['product:bt-speaker'], qty: 1 },
+              { productId: refs()['product:oak-chair'], qty: 1 },
+              { productId: refs()['product:bt-speaker'], qty: 1 },
             ],
           }),
         );
@@ -315,7 +298,7 @@ describe('S1 API (integration)', () => {
     it('rejects a coupon the customer does not own with the generic error (REQ-12)', async () => {
       const res = await request(createApp())
         .post('/orders')
-        .send(checkoutPayload({ couponId: refs['coupon:brendan-electronics'] }));
+        .send(checkoutPayload({ couponId: refs()['coupon:brendan-electronics'] }));
       expect(res.status).toBe(422);
       expect(res.body.error).toBe("This coupon can't be applied to your order.");
     });
@@ -323,7 +306,7 @@ describe('S1 API (integration)', () => {
     it('rejects an expired owned coupon with the same generic error (REQ-12, INV-8)', async () => {
       const res = await request(createApp())
         .post('/orders')
-        .send(checkoutPayload({ couponId: refs['coupon:expired'] }));
+        .send(checkoutPayload({ couponId: refs()['coupon:expired'] }));
       expect(res.status).toBe(422);
       expect(res.body.error).toBe("This coupon can't be applied to your order.");
     });
@@ -335,10 +318,10 @@ describe('S1 API (integration)', () => {
       // orders each carrying their own coupon both succeed independently.
       const first = await request(createApp())
         .post('/orders')
-        .send(checkoutPayload({ couponId: refs['coupon:alice-furniture'] }));
+        .send(checkoutPayload({ couponId: refs()['coupon:alice-furniture'] }));
       const second = await request(createApp())
         .post('/orders')
-        .send(checkoutPayload({ couponId: refs['coupon:all-items'] }));
+        .send(checkoutPayload({ couponId: refs()['coupon:all-items'] }));
       expect(first.status).toBe(201);
       expect(second.status).toBe(201);
       expect(first.body.couponCode).toBe('ALICE10');
@@ -350,8 +333,8 @@ describe('S1 API (integration)', () => {
         .post('/orders')
         .send(
           checkoutPayload({
-            couponId: refs['coupon:alice-furniture'],
-            lines: [{ productId: refs['product:bt-speaker'], qty: 1 }], // electronics only
+            couponId: refs()['coupon:alice-furniture'],
+            lines: [{ productId: refs()['product:bt-speaker'], qty: 1 }], // electronics only
           }),
         );
       expect(res.status).toBe(422);
@@ -362,7 +345,7 @@ describe('S1 API (integration)', () => {
       // Seed a 1% furniture coupon: on a 0.01 GBP furniture line the discount
       // is 0.0001, which rounds half-up to 0.00 — the coupon matched the line,
       // so the order must be accepted despite the zero-value discount.
-      const coupon = await adminPool.query<{ id: string }>(
+      const coupon = await adminPool().query<{ id: string }>(
         `INSERT INTO coupons (code, discount_percent, category, expires_at)
          VALUES ('TINY1', 1, 'furniture', now() + interval '30 days')
          ON CONFLICT (code) DO NOTHING
@@ -370,20 +353,20 @@ describe('S1 API (integration)', () => {
       );
       let couponId = coupon.rows[0]?.id;
       if (!couponId) {
-        const existing = await adminPool.query<{ id: string }>(
+        const existing = await adminPool().query<{ id: string }>(
           'SELECT id FROM coupons WHERE code = $1',
           ['TINY1'],
         );
         couponId = existing.rows[0]!.id;
       }
-      await adminPool.query(
+      await adminPool().query(
         `INSERT INTO customer_coupons (customer_id, coupon_id)
          SELECT c.id, $2 FROM customers c WHERE c.email = $1
          ON CONFLICT DO NOTHING`,
         [aliceEmail, couponId],
       );
       // Furniture product with a 0.01 GBP price — discount 1% of 0.01 = 0.0001 -> 0.00.
-      const product = await adminPool.query<{ id: string }>(
+      const product = await adminPool().query<{ id: string }>(
         `INSERT INTO products (name, description, category, stock, prices)
          VALUES ('Penny Stool', 'Rounds to a zero-value coupon discount.', 'furniture', 5, '{"GBP": 0.01}')
          ON CONFLICT (name) DO NOTHING
@@ -391,7 +374,7 @@ describe('S1 API (integration)', () => {
       );
       let productId = product.rows[0]?.id;
       if (!productId) {
-        const existing = await adminPool.query<{ id: string }>(
+        const existing = await adminPool().query<{ id: string }>(
           'SELECT id FROM products WHERE name = $1',
           ['Penny Stool'],
         );
@@ -458,7 +441,7 @@ describe('S1 API (integration)', () => {
           discountTotal: 999,
           // bt-speaker keeps this test independent of the oak-chair stock
           // consumed by earlier cases: 2 x 45.50 GBP, GB VAT 20%.
-          lines: [{ productId: refs['product:bt-speaker'], qty: 2, unitPrice: 0, vat: 0 }],
+          lines: [{ productId: refs()['product:bt-speaker'], qty: 2, unitPrice: 0, vat: 0 }],
         });
       expect(res.status).toBe(201);
       expect(res.body.total).toBe(109.2); // server-calculated, untouched
@@ -490,12 +473,12 @@ describe('S1 API (integration)', () => {
   // ---------- Seed idempotency (finding #3) ----------
   describe('product seed idempotency (finding #3)', () => {
     it('does not duplicate products when the seed runs twice', async () => {
-      const before = await adminPool.query<{ count: string }>(
+      const before = await adminPool().query<{ count: string }>(
         'SELECT count(*)::text AS count FROM products',
       );
-      await seed(adminPool);
-      await seed(adminPool);
-      const after = await adminPool.query<{ count: string }>(
+      await seed(adminPool());
+      await seed(adminPool());
+      const after = await adminPool().query<{ count: string }>(
         'SELECT count(*)::text AS count FROM products',
       );
       expect(Number(after.rows[0]!.count)).toBe(Number(before.rows[0]!.count));

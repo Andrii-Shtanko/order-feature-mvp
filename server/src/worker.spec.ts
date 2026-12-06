@@ -202,7 +202,16 @@ describe('S2 worker (expiry + notifications)', () => {
     };
     const notifications = notificationService(getPool(), flaky);
 
-    const firstTick = await notifications.tick();
+    // B.10: the delivery failure is now logged with the intent id; silence
+    // the expected log line for this deliberate-failure test (finally: a
+    // throwing tick must not leak the spy into the rest of the suite).
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    let firstTick: number;
+    try {
+      firstTick = await notifications.tick();
+    } finally {
+      errorSpy.mockRestore();
+    }
     expect(firstTick).toBe(0); // failure swallowed; intent stays queued
 
     const intentsAfterFailure = await admin.query<{ status: string }>(

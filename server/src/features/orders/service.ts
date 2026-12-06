@@ -7,27 +7,13 @@ import {
 } from '@order-mvp/shared';
 import { withTransaction } from '../../db/pool';
 import { conflict, notFound } from '../../http/errors';
+import { mapOrderSnapshotFromDb, OrderHeaderDbRow } from '../shared/order-snapshot';
 
 /**
  * Buyer order view (S1 emits; S2/S3 consume the seam): GET /orders/:id
  * returns the stored snapshot reconstructed from DB records. Session
  * scoping (REQ-46) is added by later stories; S1 exposes the plain view.
  */
-
-interface OrderDbRow {
-  id: string;
-  customer_id: string;
-  email: string;
-  country: string;
-  currency: string;
-  status: string;
-  coupon_id: string | null;
-  coupon_code: string | null;
-  created_at: Date;
-  expires_at: Date;
-  /** The order's successful payment status ('paid'/'refunded'), or null. */
-  payment_status: string | null;
-}
 
 interface LineDbRow {
   product_id: string;
@@ -49,7 +35,8 @@ export class OrdersService {
     const orderResult = await this.pool.query<OrderDbRow>(
       `SELECT o.id, o.customer_id, c.email, o.country, o.currency, o.status,
               o.coupon_id, cp.code AS coupon_code, o.created_at, o.expires_at,
-              p.status AS payment_status
+              p.status AS payment_status,
+              (p.refund_requested_at IS NOT NULL) AS refund_requested
        FROM orders o
        JOIN customers c ON c.id = o.customer_id
        LEFT JOIN coupons cp ON cp.id = o.coupon_id
@@ -73,45 +60,12 @@ export class OrdersService {
       [orderId],
     );
 
-    const lines = linesResult.rows.map((row) => ({
-      productId: row.product_id,
-      name: row.name,
-      category: row.category,
-      qty: row.qty,
-      qtyInStock: row.qty_in_stock,
-      backorderedQty: row.backordered_qty,
-      currency: order.currency as OrderSnapshotDto['currency'],
-      unitPrice: Number(row.unit_price),
-      discount: Number(row.discount),
-      vat: Number(row.vat),
-      lineTotal: Number(row.line_total),
-    }));
-
-    return {
-      id: order.id,
-      customerId: order.customer_id,
-      email: order.email,
-      country: order.country as OrderSnapshotDto['country'],
-      currency: order.currency as OrderSnapshotDto['currency'],
-      status: order.status as OrderSnapshotDto['status'],
-      // Derived from the payments table: the successful (paid/refunded) row
-      // when one exists, 'pending' otherwise (S2 review finding #1).
+    return mapOrderSnapshotFromDb({
+      order,
+      lines: linesResult.rows,
       paymentStatus: (order.payment_status ?? 'pending') as OrderSnapshotDto['paymentStatus'],
-      couponId: order.coupon_id,
-      couponCode: order.coupon_code,
-      lines,
-      // Server-owned, derived from the stored line snapshot (INV-4): gross
-      // per-line amounts before discount/VAT/delivery, summed at 2 dp.
-      subtotal: Number(
-        lines.reduce((s, l) => s + Number((l.unitPrice * l.qty).toFixed(2)), 0).toFixed(2),
-      ),
-      discountTotal: Number(lines.reduce((s, l) => s + l.discount, 0).toFixed(2)),
-      vatTotal: Number(lines.reduce((s, l) => s + l.vat, 0).toFixed(2)),
-      total: Number(lines.reduce((s, l) => s + l.lineTotal, 0).toFixed(2)),
-      delivery: 0,
-      createdAt: order.created_at.toISOString(),
-      expiresAt: order.expires_at.toISOString(),
-    };
+      refundRequested: order.refund_requested,
+    });
   }
 
   /**
@@ -262,46 +216,20 @@ export class OrdersService {
        ORDER BY changed_at ASC, id ASC`,
       [orderId],
     );
-    const lines = linesResult.rows.map((row) => ({
-      productId: row.product_id,
-      name: row.name,
-      category: row.category,
-      qty: row.qty,
-      qtyInStock: row.qty_in_stock,
-      backorderedQty: row.backordered_qty,
-      currency: order.currency as OrderSnapshotDto['currency'],
-      unitPrice: Number(row.unit_price),
-      discount: Number(row.discount),
-      vat: Number(row.vat),
-      lineTotal: Number(row.line_total),
-    }));
+    const snapshot = mapOrderSnapshotFromDb({
+      order,
+      lines: linesResult.rows,
+      paymentStatus: (order.payment_status ?? 'pending') as OrderSnapshotDto['paymentStatus'],
+      refundRequested: order.refund_requested,
+    });
     return {
-      id: order.id,
-      customerId: order.customer_id,
-      email: order.email,
-      country: order.country as AdminOrderDetailDto['country'],
-      currency: order.currency as AdminOrderDetailDto['currency'],
-      status: order.status as AdminOrderDetailDto['status'],
-      paymentStatus: (order.payment_status ?? 'pending') as AdminOrderDetailDto['paymentStatus'],
-      couponId: order.coupon_id,
-      couponCode: order.coupon_code,
-      lines,
-      subtotal: Number(
-        lines.reduce((s, l) => s + Number((l.unitPrice * l.qty).toFixed(2)), 0).toFixed(2),
-      ),
-      discountTotal: Number(lines.reduce((s, l) => s + l.discount, 0).toFixed(2)),
-      vatTotal: Number(lines.reduce((s, l) => s + l.vat, 0).toFixed(2)),
-      total: Number(lines.reduce((s, l) => s + l.lineTotal, 0).toFixed(2)),
-      delivery: 0,
-      createdAt: order.created_at.toISOString(),
-      expiresAt: order.expires_at.toISOString(),
+      ...snapshot,
       history: historyResult.rows.map((row) => ({
         fromStatus: row.from_status,
         toStatus: row.to_status,
         changedAt: row.changed_at.toISOString(),
         actor: row.actor,
       })),
-      refundRequested: order.refund_requested,
       paymentId: order.payment_id,
     };
   }
@@ -315,6 +243,12 @@ const VALID_TRANSITIONS: Partial<Record<OrderStatus, OrderStatus>> = {
   processing: 'paid',
   completed: 'processing',
 };
+
+interface OrderDbRow extends OrderHeaderDbRow {
+  /** The order's successful payment status ('paid'/'refunded'), or null. */
+  payment_status: string | null;
+  refund_requested: boolean;
+}
 
 interface AdminListRow {
   id: string;

@@ -3,8 +3,15 @@ import { Country, COUNTRIES, Currency, CURRENCIES, OrderSnapshotDto } from '@ord
 import { withTransaction } from '../../db/pool';
 import { notFound, unprocessable } from '../../http/errors';
 import { Clock, systemClock } from '../../time/clock';
-import { expiryFrom, priceOrder, PricingCouponInput, PricingLineInput } from './pricing';
+import {
+  expiryFrom,
+  priceOrder,
+  PricingCouponInput,
+  PricingLineInput,
+  VatRateError,
+} from './pricing';
 import { ValidatedCheckout } from './validate';
+import { mapOrderSnapshot } from '../shared/order-snapshot';
 
 /**
  * Checkout service (S1).
@@ -172,7 +179,9 @@ export class CheckoutService {
         payload.country,
       );
     } catch (err) {
-      if (err instanceof Error && err.name === 'VatRateError') {
+      // instanceof (B.14), not a constructor-name check — the name-based
+      // comparison breaks under minification.
+      if (err instanceof VatRateError) {
         // REQ-20: invalid/missing VAT rate rejects checkout before creation.
         throw unprocessable('We cannot calculate tax for that destination.');
       }
@@ -245,7 +254,7 @@ export class CheckoutService {
       }
     }
 
-    return {
+    return mapOrderSnapshot({
       id: orderId,
       customerId,
       email: payload.email,
@@ -256,14 +265,20 @@ export class CheckoutService {
       couponId: priced.couponId,
       couponCode: priced.couponCode,
       lines: priced.lines,
-      subtotal: priced.subtotal,
-      discountTotal: priced.discountTotal,
-      vatTotal: priced.vatTotal,
-      total: priced.total,
-      delivery: priced.delivery,
+      // The pricing engine owns the totals here (pure-function sums of its
+      // half-up-rounded lines) — identical numerically to the DB-row reduce.
+      totals: {
+        subtotal: priced.subtotal,
+        discountTotal: priced.discountTotal,
+        vatTotal: priced.vatTotal,
+        total: priced.total,
+        delivery: priced.delivery,
+      },
+      // A brand-new order has no payment yet, so no refund can exist (B.15).
+      refundRequested: false,
       createdAt: now.toISOString(),
       expiresAt: expiresAt.toISOString(),
-    };
+    });
   }
 
   /**

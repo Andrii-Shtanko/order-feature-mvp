@@ -1,11 +1,9 @@
 import request from 'supertest';
-import { Pool } from 'pg';
 import { createApp } from '../../index';
-import { seed, FixtureRef } from '../../db/seed';
-import { runMigrationsInSchema } from '../../db/test-migrate';
-import { closePool, getPool } from '../../db/pool';
+import { getPool } from '../../db/pool';
 import { resetAdminSessions } from './auth';
-import { AdminOrderListItemDto, OrderSnapshotDto } from '@order-mvp/shared';
+import { AdminOrderListItemDto } from '@order-mvp/shared';
+import { createIntegrationHarness, IntegrationHarness } from '../../testing/harness';
 
 /**
  * S3 admin API integration tests against a real Postgres (docker compose),
@@ -17,64 +15,22 @@ import { AdminOrderListItemDto, OrderSnapshotDto } from '@order-mvp/shared';
  * refund confirm (REQ-49–52) and unchanged counters (REQ-53).
  */
 
-process.env.DATABASE_URL =
-  process.env.DATABASE_URL ?? 'postgres://order_mvp:order_mvp@localhost:5432/order_mvp';
-
-jest.setTimeout(30000);
-
 describe('S3 admin API (integration)', () => {
-  let adminPool: Pool;
-  let refs: FixtureRef;
-  const schema = `test_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
+  let harness: IntegrationHarness;
   const aliceEmail = 'alice@example.com';
 
-  const checkoutPayload = () => ({
-    email: aliceEmail,
-    country: 'GB',
-    currency: 'GBP',
-    // bt-speaker (stock 40) keeps oak-chair stock irrelevant to these tests,
-    // and its electronics category avoids any coupon interplay.
-    lines: [{ productId: refs['product:bt-speaker'], qty: 2 }],
-  });
-
   /** Creates a pending order through the real checkout seam. */
-  const createPendingOrder = async (): Promise<{ id: string; expiresAt: string }> => {
-    const res = await request(createApp()).post('/orders').send(checkoutPayload());
-    expect(res.status).toBe(201);
-    return { id: res.body.id, expiresAt: res.body.expiresAt };
-  };
+  const createPendingOrder = async (): Promise<{ id: string; expiresAt: string }> =>
+    harness.createPendingOrder();
 
   /** Creates a pending order, then pays it (simulated success). */
-  const createPaidOrder = async (): Promise<OrderSnapshotDto> => {
-    const order = await createPendingOrder();
-    const res = await request(createApp())
-      .post(`/orders/${order.id}/payments`)
-      .send({ outcome: 'success' });
-    expect(res.status).toBe(200);
-    return res.body as OrderSnapshotDto;
-  };
+  const createPaidOrder = async (): Promise<ReturnType<typeof harness.createPaidOrder>> =>
+    harness.createPaidOrder();
 
-  const login = async (): Promise<string> => {
-    const res = await request(createApp())
-      .post('/admin/login')
-      .send({ username: 'admin', password: 'admin-demo' });
-    expect(res.status).toBe(200);
-    return res.body.token as string;
-  };
+  const login = async (): Promise<string> => harness.adminLogin();
 
   beforeAll(async () => {
-    process.env.PG_SEARCH_PATH = schema;
-    // Pin the pool via a search_path on the connection (not ALTER DATABASE)
-    // so concurrent jest workers never collide (matches payments/api.spec.ts).
-    adminPool = new Pool({
-      connectionString: process.env.DATABASE_URL,
-      options: `-c search_path=${schema}`,
-    });
-    await adminPool.query(`CREATE SCHEMA IF NOT EXISTS ${schema}`);
-    await runMigrationsInSchema(adminPool, schema);
-    refs = await seed(adminPool);
-    adminPool.end();
-    process.env.PG_SEARCH_PATH = schema;
+    harness = await createIntegrationHarness();
   });
 
   beforeEach(() => {
@@ -82,11 +38,7 @@ describe('S3 admin API (integration)', () => {
   });
 
   afterAll(async () => {
-    adminPool = new Pool({ connectionString: process.env.DATABASE_URL });
-    await adminPool.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
-    adminPool.end();
-    await closePool();
-    delete process.env.PG_SEARCH_PATH;
+    await harness.teardown();
   });
 
   describe('POST /admin/login (REQ-42)', () => {

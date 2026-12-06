@@ -1,11 +1,8 @@
 import request from 'supertest';
-import { Pool } from 'pg';
 import { createApp } from '../../index';
-import { seed, FixtureRef } from '../../db/seed';
-import { runMigrationsInSchema } from '../../db/test-migrate';
-import { closePool, getPool } from '../../db/pool';
+import { getPool } from '../../db/pool';
 import { resetAdminSessions } from '../admin/auth';
-import { OrderSnapshotDto } from '@order-mvp/shared';
+import { createIntegrationHarness, IntegrationHarness } from '../../testing/harness';
 
 /**
  * S3 refund flow integration tests against a real Postgres (docker
@@ -19,23 +16,12 @@ import { OrderSnapshotDto } from '@order-mvp/shared';
  * never creates intents or emails).
  */
 
-process.env.DATABASE_URL =
-  process.env.DATABASE_URL ?? 'postgres://order_mvp:order_mvp@localhost:5432/order_mvp';
-
-jest.setTimeout(30000);
-
 describe('S3 refunds (integration)', () => {
-  let adminPool: Pool;
-  let refs: FixtureRef;
-  const schema = `test_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
+  let harness: IntegrationHarness;
   const aliceEmail = 'alice@example.com';
-
-  const checkoutPayload = () => ({
-    email: aliceEmail,
-    country: 'GB',
-    currency: 'GBP',
-    lines: [{ productId: refs['product:bt-speaker'], qty: 1 }],
-  });
+  // Single bt-speaker line (qty 1) — the refund suite's fixture choice,
+  // applied through a local checkoutPayload (not the harness defaultLines).
+  const singleBtSpeakerLine = (productId: string) => [{ productId, qty: 1 }];
 
   const createPendingOrder = async (): Promise<{ id: string; expiresAt: string }> => {
     const res = await request(createApp()).post('/orders').send(checkoutPayload());
@@ -43,56 +29,37 @@ describe('S3 refunds (integration)', () => {
     return { id: res.body.id, expiresAt: res.body.expiresAt };
   };
 
-  const createPaidOrder = async (): Promise<OrderSnapshotDto> => {
+  const createPaidOrder = async (): Promise<ReturnType<typeof harness.createPaidOrder>> => {
     const order = await createPendingOrder();
     const res = await request(createApp())
       .post(`/orders/${order.id}/payments`)
       .send({ outcome: 'success' });
     expect(res.status).toBe(200);
-    return res.body as OrderSnapshotDto;
+    return res.body as ReturnType<typeof harness.createPaidOrder>;
   };
 
-  const login = async (): Promise<string> => {
-    const res = await request(createApp())
-      .post('/admin/login')
-      .send({ username: 'admin', password: 'admin-demo' });
-    expect(res.status).toBe(200);
-    return res.body.token as string;
-  };
+  const login = async (): Promise<string> => harness.adminLogin();
 
   beforeAll(async () => {
-    process.env.PG_SEARCH_PATH = schema;
-    adminPool = new Pool({
-      connectionString: process.env.DATABASE_URL,
-      options: `-c search_path=${schema}`,
-    });
-    await adminPool.query(`CREATE SCHEMA IF NOT EXISTS ${schema}`);
-    await runMigrationsInSchema(adminPool, schema);
-    refs = await seed(adminPool);
-    adminPool.end();
-    process.env.PG_SEARCH_PATH = schema;
+    harness = await createIntegrationHarness();
   });
+
+  // The refund suite pays bt-speaker qty 1 (its fixture choice); the
+  // helpers below build payloads with that line directly.
+  const checkoutPayload = () =>
+    harness.checkoutPayload({
+      lines: singleBtSpeakerLine(harness.refs['product:bt-speaker']!),
+    });
 
   beforeEach(() => {
     resetAdminSessions();
   });
 
   afterAll(async () => {
-    adminPool = new Pool({ connectionString: process.env.DATABASE_URL });
-    await adminPool.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
-    adminPool.end();
-    await closePool();
-    delete process.env.PG_SEARCH_PATH;
+    await harness.teardown();
   });
 
-  const paymentIdOf = async (orderId: string): Promise<string> => {
-    const pool = getPool();
-    const res = await pool.query<{ id: string }>(
-      "SELECT id FROM payments WHERE order_id = $1 AND status IN ('paid', 'refunded')",
-      [orderId],
-    );
-    return res.rows[0]!.id;
-  };
+  const paymentIdOf = async (orderId: string): Promise<string> => harness.paymentIdOf(orderId);
 
   describe('POST /orders/:id/refund-request (REQ-47/48, INV-9)', () => {
     it('registers the first request on a paid order (REQ-47)', async () => {

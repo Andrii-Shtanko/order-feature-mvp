@@ -1,5 +1,6 @@
 import { AdminOrderListItemDto } from '@order-mvp/shared';
-import { formatMoney, STATUS_COLORS } from '../../format';
+import { formatMoney } from '../../format';
+import StatusPill from '../../components/StatusPill';
 
 /**
  * Admin orders table (REQ-40): every order with its order + payment
@@ -47,23 +48,10 @@ export default function AdminOrders({
                 </td>
                 <td className="text-text-secondary px-2 py-2">{order.email}</td>
                 <td className="px-2 py-2">
-                  <span
-                    className={`rounded-full px-3 py-1 text-xs font-medium ${
-                      STATUS_COLORS[order.status] ?? 'bg-surface-raised text-text-secondary'
-                    }`}
-                  >
-                    {order.status}
-                  </span>
+                  <StatusPill label={order.status} status={order.status} />
                 </td>
                 <td className="px-2 py-2">
-                  <span
-                    className={`rounded-full px-3 py-1 text-xs font-medium ${
-                      STATUS_COLORS[order.paymentStatus] ??
-                      'bg-surface-raised text-text-secondary'
-                    }`}
-                  >
-                    {order.paymentStatus}
-                  </span>
+                  <StatusPill label={order.paymentStatus} status={order.paymentStatus} />
                 </td>
                 <td className="text-text-secondary px-2 py-2">
                   {order.refundRequested ? 'Requested' : '—'}

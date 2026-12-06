@@ -74,6 +74,7 @@ const snapshot: OrderSnapshotDto = {
   vatTotal: 32,
   total: 191.98,
   delivery: 0,
+  refundRequested: false,
   createdAt: '2026-12-05T12:00:00Z',
   expiresAt: '2026-12-05T12:10:00Z',
 };

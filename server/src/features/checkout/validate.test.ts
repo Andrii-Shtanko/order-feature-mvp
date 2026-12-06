@@ -69,6 +69,20 @@ describe('validateCheckout', () => {
     }
   });
 
+  it('rejects qty above the 999 demo ceiling with 422, not a 500 overflow (B.12)', () => {
+    // 2^31 would overflow the order_lines.qty INTEGER column at insert time;
+    // validation must reject it before any row is written.
+    for (const qty of [1000, 2 ** 31, Number.MAX_SAFE_INTEGER]) {
+      expect(() => validateCheckout({ ...valid, lines: [{ ...valid.lines[0]!, qty }] })).toThrowError(
+        expect.objectContaining({ status: 422 }),
+      );
+    }
+    // The boundary itself stays valid.
+    expect(
+      validateCheckout({ ...valid, lines: [{ ...valid.lines[0]!, qty: 999 }] }).lines[0]!.qty,
+    ).toBe(999);
+  });
+
   it('rejects a malformed body with 400', () => {
     expect(() => validateCheckout(null)).toThrowError(expect.objectContaining({ status: 400 }));
     expect(() => validateCheckout('nope')).toThrowError(expect.objectContaining({ status: 400 }));

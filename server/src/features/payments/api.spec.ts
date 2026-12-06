@@ -1,9 +1,7 @@
 import request from 'supertest';
-import { Pool } from 'pg';
 import { createApp } from '../../index';
-import { seed, FixtureRef } from '../../db/seed';
-import { runMigrationsInSchema } from '../../db/test-migrate';
-import { closePool, getPool } from '../../db/pool';
+import { getPool } from '../../db/pool';
+import { createIntegrationHarness, IntegrationHarness } from '../../testing/harness';
 
 /**
  * S2 payment API integration tests (real Postgres, isolated schema).
@@ -13,53 +11,20 @@ import { closePool, getPool } from '../../db/pool';
  * and notification intent durability (REQ-34/38).
  */
 
-process.env.DATABASE_URL =
-  process.env.DATABASE_URL ?? 'postgres://order_mvp:order_mvp@localhost:5432/order_mvp';
-
-jest.setTimeout(30000);
-
 describe('S2 payments API', () => {
-  let refs: FixtureRef;
-  const schema = `test_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
-
-  const buyer = 'alice@example.com';
-
-  const checkoutPayload = () => ({
-    email: buyer,
-    country: 'GB',
-    currency: 'GBP',
-    // bt-speaker (stock 40) keeps the suite independent of oak-chair stock,
-    // which other assertions and the worker spec consume.
-    lines: [{ productId: refs['product:bt-speaker'], qty: 2 }],
-  });
+  let harness: IntegrationHarness;
+  const refs = () => harness.refs;
 
   beforeAll(async () => {
-    process.env.PG_SEARCH_PATH = schema;
-    // The admin pool pins the schema per connection (not via ALTER
-    // DATABASE) so parallel jest workers running other spec files never
-    // interfere with this suite's schema.
-    const adminPool = new Pool({
-      connectionString: process.env.DATABASE_URL,
-      options: `-c search_path=${schema}`,
-    });
-    await adminPool.query(`CREATE SCHEMA IF NOT EXISTS ${schema}`);
-    await runMigrationsInSchema(adminPool, schema);
-    refs = await seed(adminPool);
-    adminPool.end();
+    harness = await createIntegrationHarness();
   });
 
   afterAll(async () => {
-    const adminPool = new Pool({ connectionString: process.env.DATABASE_URL });
-    await adminPool.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
-    adminPool.end();
-    delete process.env.PG_SEARCH_PATH;
-    await closePool();
+    await harness.teardown();
   });
 
   async function createPendingOrder(): Promise<{ id: string; expiresAt: string }> {
-    const res = await request(createApp()).post('/orders').send(checkoutPayload());
-    expect(res.status).toBe(201);
-    return { id: res.body.id, expiresAt: res.body.expiresAt };
+    return harness.createPendingOrder();
   }
 
   it('pays a pending order before expiry: paid snapshot, reservation consumed, intent queued (REQ-28/33/34/38)', async () => {
@@ -83,7 +48,7 @@ describe('S2 payments API', () => {
     // — products.stock reflects exactly the reserved quantity.
     const stock = await admin.query<{ stock: number }>(
       'SELECT stock FROM products WHERE id = $1',
-      [refs['product:bt-speaker']],
+      [refs()['product:bt-speaker']],
     );
     expect(stock.rows[0]!.stock).toBe(40 - 2);
 
