@@ -221,6 +221,15 @@ export default function App() {
     }
   }, [phase, adminToken, adminOrders, loadAdminOrders]);
 
+  // Back from an order's detail to the list. Reset the cached list so the
+  // effect refetches and reflects status changes made in the detail (REQ-41
+  // freshness).
+  const handleAdminBackToOrders = useCallback(() => {
+    setAdminDetail(null);
+    setAdminOrders(null);
+    setPhase('admin-orders');
+  }, []);
+
   const nav = (
     <nav className="mb-8 flex items-center justify-between" aria-label="Main">
       <div className="flex items-center gap-6">
@@ -293,6 +302,7 @@ export default function App() {
           order={adminDetail}
           onTransition={handleAdminTransition}
           onConfirmRefund={handleAdminConfirmRefund}
+          onBack={handleAdminBackToOrders}
         />
       </main>
     );

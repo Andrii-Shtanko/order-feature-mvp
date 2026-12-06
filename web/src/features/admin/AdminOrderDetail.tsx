@@ -15,10 +15,13 @@ export default function AdminOrderDetail({
   order,
   onTransition,
   onConfirmRefund,
+  onBack,
 }: {
   order: AdminOrderDetailDto;
   onTransition: (to: OrderStatus) => Promise<void>;
   onConfirmRefund: () => Promise<void>;
+  /** Navigate back to the admin orders list. Optional for tests/story usage. */
+  onBack?: () => void;
 }) {
   // Valid transitions from the current order status (map mirrors the
   // server's VALID_TRANSITIONS: paid->processing, processing->completed).
@@ -33,6 +36,14 @@ export default function AdminOrderDetail({
 
   return (
     <section aria-label="Admin order detail" className="space-y-6">
+      <button
+        type="button"
+        onClick={onBack}
+        data-testid="admin-back-to-orders"
+        className="text-text-secondary text-sm hover:underline"
+      >
+        ← Back to orders
+      </button>
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-text-primary text-[24px] font-semibold">
           Order {order.id.slice(0, 8)}

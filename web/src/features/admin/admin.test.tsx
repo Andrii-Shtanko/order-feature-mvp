@@ -149,6 +149,22 @@ describe('AdminOrderDetail (REQ-41/43/44/45, 49–52)', () => {
     expect(screen.getByTestId('admin-history')).toHaveTextContent('buyer');
   });
 
+  it('offers a way back to the orders list', async () => {
+    const onBack = jest.fn();
+    const user = userEvent.setup();
+    render(
+      <AdminOrderDetail
+        order={detail}
+        onTransition={jest.fn()}
+        onConfirmRefund={jest.fn()}
+        onBack={onBack}
+      />,
+    );
+
+    await user.click(screen.getByTestId('admin-back-to-orders'));
+    expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
   it('enables only the valid transition for the current status (REQ-43/45)', async () => {
     const onTransition = jest.fn().mockResolvedValue(undefined);
     render(
