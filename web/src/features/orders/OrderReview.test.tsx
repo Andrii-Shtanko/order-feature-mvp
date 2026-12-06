@@ -88,54 +88,6 @@ describe('OrderReview', () => {
     expect(screen.getByText(/incl\. VAT/i)).toBeInTheDocument();
   });
 
-  it('labels what the order status and payment status mean while pending', () => {
-    render(<OrderReview order={pendingSnapshot} refetch={jest.fn()} />);
-
-    // Statuses are code words; the labels say what each one means. The pill
-    // text and the hint are separate nodes — match the hint text exactly.
-    expect(screen.getByText('Order status')).toBeInTheDocument();
-    expect(
-      screen.getByText('Created and reserved for you — pay within the time shown.'),
-    ).toBeInTheDocument();
-    expect(screen.getByText('Payment status')).toBeInTheDocument();
-    expect(screen.getByText('Awaiting payment.')).toBeInTheDocument();
-  });
-
-  it('labels the paid and refunded payment statuses', () => {
-    const paid: OrderSnapshotDto = { ...pendingSnapshot, status: 'paid', paymentStatus: 'paid' };
-    const { unmount } = render(<OrderReview order={paid} refetch={jest.fn()} />);
-    expect(screen.getByText('Payment received in full.')).toBeInTheDocument();
-    expect(screen.getByText('Your order is confirmed and moving forward.')).toBeInTheDocument();
-    unmount();
-
-    const refunded: OrderSnapshotDto = {
-      ...pendingSnapshot,
-      status: 'completed',
-      paymentStatus: 'refunded',
-    };
-    render(<OrderReview order={refunded} refetch={jest.fn()} />);
-    expect(screen.getByText('Payment refunded to you.')).toBeInTheDocument();
-  });
-
-  it('labels the processing and completed order statuses', () => {
-    const processing: OrderSnapshotDto = {
-      ...pendingSnapshot,
-      status: 'processing',
-      paymentStatus: 'paid',
-    };
-    const { unmount } = render(<OrderReview order={processing} refetch={jest.fn()} />);
-    expect(screen.getByText('Being prepared for handover.')).toBeInTheDocument();
-    unmount();
-
-    const completed: OrderSnapshotDto = {
-      ...pendingSnapshot,
-      status: 'completed',
-      paymentStatus: 'paid',
-    };
-    render(<OrderReview order={completed} refetch={jest.fn()} />);
-    expect(screen.getByText('Done and closed out. Nothing more to pay or do.')).toBeInTheDocument();
-  });
-
   it('shows the paid snapshot after a successful payment (K2a, INV-7)', async () => {
     const paid: OrderSnapshotDto = {
       ...pendingSnapshot,

@@ -165,6 +165,20 @@ describe('AdminOrderDetail (REQ-41/43/44/45, 49–52)', () => {
     expect(onBack).toHaveBeenCalledTimes(1);
   });
 
+  it('labels the header status pills so the pair is tellable apart', () => {
+    render(
+      <AdminOrderDetail
+        order={detail}
+        onTransition={jest.fn()}
+        onConfirmRefund={jest.fn()}
+      />,
+    );
+
+    // Two bare pills read as a duplicate; each needs its own caption.
+    expect(screen.getByText('Order status')).toBeInTheDocument();
+    expect(screen.getByText('Payment status')).toBeInTheDocument();
+  });
+
   it('enables only the valid transition for the current status (REQ-43/45)', async () => {
     const onTransition = jest.fn().mockResolvedValue(undefined);
     render(

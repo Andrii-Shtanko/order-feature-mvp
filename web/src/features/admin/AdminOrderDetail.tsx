@@ -48,9 +48,16 @@ export default function AdminOrderDetail({
         <h2 className="text-text-primary text-[24px] font-semibold">
           Order {order.id.slice(0, 8)}
         </h2>
-        <div className="flex items-center gap-3">
-          <StatusPill label={order.status} status={order.status} />
-          <StatusPill label={order.paymentStatus} status={order.paymentStatus} />
+        {/* Captions under each pill — two bare pills read as a duplicate. */}
+        <div className="flex items-start gap-3">
+          <div className="text-center">
+            <StatusPill label={order.status} status={order.status} />
+            <p className="text-text-secondary mt-0.5 text-xs">Order status</p>
+          </div>
+          <div className="text-center">
+            <StatusPill label={order.paymentStatus} status={order.paymentStatus} />
+            <p className="text-text-secondary mt-0.5 text-xs">Payment status</p>
+          </div>
         </div>
       </div>
 
