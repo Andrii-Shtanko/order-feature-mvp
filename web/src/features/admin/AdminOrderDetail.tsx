@@ -166,7 +166,7 @@ export default function AdminOrderDetail({
       </div>
       {unpaid && (
         <p className="text-text-secondary text-sm">
-          This order is not paid yet — processing transitions are unavailable (REQ-44).
+          This order is not paid yet — processing transitions are unavailable.
         </p>
       )}
     </section>
