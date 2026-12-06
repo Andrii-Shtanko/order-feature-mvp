@@ -197,6 +197,12 @@ export default function OrderReview({ order, refetch }: OrderReviewProps) {
       )}
 
       <div className="divide-border-default divide-border-default rounded-md border">
+        {/* Per-line amounts are VAT-inclusive (lineTotal = unitPrice × qty −
+            discount + vat, shared DTO) — note it so the figure is not read
+            as pre-VAT. */}
+        <p className="text-text-secondary border-b px-4 pt-3 pb-2 text-xs">
+          Line amounts are incl. VAT.
+        </p>
         {snapshot.lines.map((line, index) => (
           <div
             key={`${line.productId}-${index}`}

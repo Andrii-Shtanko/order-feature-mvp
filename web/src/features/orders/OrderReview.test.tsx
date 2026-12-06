@@ -80,6 +80,14 @@ describe('OrderReview', () => {
     expect(screen.getByTestId('order-total')).toHaveTextContent('£191.98');
   });
 
+  it('notes that line totals already include VAT', () => {
+    render(<OrderReview order={pendingSnapshot} refetch={jest.fn()} />);
+
+    // lineTotal = unitPrice × qty − discount + vat (shared DTO), so the
+    // per-line figure is VAT-inclusive — say so or it reads as pre-VAT.
+    expect(screen.getByText(/incl\. VAT/i)).toBeInTheDocument();
+  });
+
   it('shows the paid snapshot after a successful payment (K2a, INV-7)', async () => {
     const paid: OrderSnapshotDto = {
       ...pendingSnapshot,
