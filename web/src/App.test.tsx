@@ -187,6 +187,40 @@ describe('App (S1 buyer flow)', () => {
     });
   });
 
+  it('clears the stored order when the session email changes (review reload bug)', async () => {
+    // Session with an order, then "Not you?" and a different email: the old
+    // order must not resurrect on reload — it belongs to the first buyer.
+    mockedFetchCatalog.mockResolvedValue(catalog);
+    // Fresh deadline: the review screen must trust the snapshot, not start
+    // its paced refetch (which would call fetchOrder — mocked away here).
+    mockedSubmitCheckout.mockResolvedValue({
+      ...snapshot,
+      expiresAt: new Date(Date.now() + 9 * 60_000).toISOString(),
+    });
+    mockedFetchCheckoutContext.mockResolvedValue({ country: 'GB', currency: 'GBP' });
+    mockedFetchOrder.mockReset(); // any fetch of the old order would be a bug signal
+    const user = userEvent.setup();
+    render(<App />);
+    await passEmailGate(user);
+
+    await user.click(screen.getByRole('button', { name: 'Increase quantity of Oak Dining Chair' }));
+    await user.click(screen.getByRole('button', { name: 'Place order' }));
+    await screen.findByText('Order review');
+    expect(sessionStorage.getItem('orderId')).toBe(snapshot.id);
+
+    await user.click(screen.getByRole('button', { name: 'Catalog' }));
+    await user.click(screen.getByRole('button', { name: /Not you\?/ }));
+    expect(await screen.findByLabelText('Email gate')).toBeInTheDocument();
+    expect(sessionStorage.getItem('orderId')).toBeNull();
+
+    // New buyer signs in; reload lands in the catalog, never the old review.
+    sessionStorage.setItem('buyerEmail', 'brendan@example.com');
+    const second = render(<App />);
+    await screen.findByText('Oak Dining Chair');
+    expect(screen.queryByText('Order review')).not.toBeInTheDocument();
+    second.unmount();
+  });
+
   it('offers a way back to the gate from checkout ("Not you?")', async () => {
     mockedFetchCatalog.mockResolvedValue(catalog);
     const user = userEvent.setup();

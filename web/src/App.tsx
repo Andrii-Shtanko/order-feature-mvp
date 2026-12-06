@@ -90,17 +90,26 @@ export default function App() {
     setBuyerEmail(email);
     try {
       sessionStorage.setItem('buyerEmail', email);
+      // A new gate submission is a new session: any order stored under the
+      // previous buyer must not resurrect on reload (review reload bug).
+      sessionStorage.removeItem('orderId');
+      setOrder(null);
+      setPhase('catalog');
     } catch {
       /* storage unavailable — gate state stays in memory */
     }
   }, []);
 
   // "Not you?" from checkout: forget the session email and return to the
-  // gate (review I-5 — a typo at the gate must not lock the tab).
+  // gate (review I-5 — a typo at the gate must not lock the tab). The stored
+  // order belongs to the old buyer — clear it too.
   const handleChangeSessionEmail = useCallback(() => {
     setBuyerEmail(null);
     try {
       sessionStorage.removeItem('buyerEmail');
+      sessionStorage.removeItem('orderId');
+      setOrder(null);
+      setPhase('catalog');
     } catch {
       /* storage unavailable — in-memory reset only */
     }
