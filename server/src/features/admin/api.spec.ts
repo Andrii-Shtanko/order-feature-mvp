@@ -401,6 +401,58 @@ describe('S3 admin API (integration)', () => {
     });
   });
 
+  describe('admin list/detail after a confirmed refund (retro gaps A/B, REQ-40/41, INV-11)', () => {
+    it('lists the refunded order with paymentStatus refunded and refundRequested true (gap A)', async () => {
+      const paid = await createPaidOrder();
+      await request(createApp()).post(`/orders/${paid.id}/refund-request`);
+      const token = await login();
+      const confirm = await request(createApp())
+        .post(`/admin/refunds/${await paymentIdOf(paid.id)}/confirm`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(confirm.status).toBe(200);
+
+      const list = await request(createApp())
+        .get('/admin/orders')
+        .set('Authorization', `Bearer ${token}`);
+      expect(list.status).toBe(200);
+      const row = (list.body.orders as AdminOrderListItemDto[]).find((o) => o.id === paid.id);
+      expect(row).toMatchObject({
+        status: 'paid',
+        paymentStatus: 'refunded',
+        refundRequested: true,
+      });
+    });
+
+    it('details the refunded order with refundRequested, paymentId and untouched history (gap B)', async () => {
+      const paid = await createPaidOrder();
+      await request(createApp()).post(`/orders/${paid.id}/refund-request`);
+      const token = await login();
+      const confirm = await request(createApp())
+        .post(`/admin/refunds/${await paymentIdOf(paid.id)}/confirm`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(confirm.status).toBe(200);
+
+      const detail = await request(createApp())
+        .get(`/admin/orders/${paid.id}`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(detail.status).toBe(200);
+      expect(detail.body).toMatchObject({
+        status: 'paid',
+        paymentStatus: 'refunded',
+        refundRequested: true,
+      });
+      expect(detail.body.paymentId).toBe(await paymentIdOf(paid.id));
+      // INV-11: no admin history row exists for a refund — the only entry
+      // is the buyer's pending -> paid.
+      expect(detail.body.history).toHaveLength(1);
+      expect(detail.body.history[0]).toMatchObject({
+        fromStatus: 'pending',
+        toStatus: 'paid',
+        actor: 'buyer',
+      });
+    });
+  });
+
   describe('REQ-53: customer counters unchanged after refund', () => {
     it('leaves completed and abandoned counters untouched', async () => {
       const paid = await createPaidOrder();

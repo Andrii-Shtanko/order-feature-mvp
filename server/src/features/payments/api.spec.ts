@@ -155,6 +155,29 @@ describe('S2 payments API', () => {
     expect(payments.rows).toHaveLength(0);
   });
 
+  it('rejects a late payment with 409 regardless of outcome: failure also conflicts (REQ-29, INV-3, retro gap D)', async () => {
+    const order = await createPendingOrder();
+    const admin = getPool();
+    // Same deadline-is-data setup as the success case above: INV-3 applies
+    // to any outcome. assertPayable() must fire before the 422 failure
+    // copy, or the buyer would be invited to retry a dead order.
+    await admin.query("UPDATE orders SET expires_at = now() - interval '1 second' WHERE id = $1", [
+      order.id,
+    ]);
+
+    const res = await request(createApp())
+      .post(`/orders/${order.id}/payments`)
+      .send({ outcome: 'failure' });
+
+    expect(res.status).toBe(409);
+    expect(JSON.stringify(res.body)).toContain('expired');
+
+    const payments = await admin.query('SELECT * FROM payments WHERE order_id = $1', [
+      order.id,
+    ]);
+    expect(payments.rows).toHaveLength(0);
+  });
+
   it('rejects payment on an already-expired order with 409 (REQ-29)', async () => {
     const order = await createPendingOrder();
     const admin = getPool();
