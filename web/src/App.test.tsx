@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App from './App';
-import { fetchCatalog, fetchCheckoutContext, fetchOrder, resolveCouponCode, submitCheckout } from './api';
+import { fetchCatalog, fetchCheckoutContext, fetchMailbox, fetchOrder, resolveCouponCode, submitCheckout } from './api';
 import { CatalogDto, OrderSnapshotDto } from '@order-mvp/shared';
 
 /**
@@ -20,6 +20,7 @@ const mockedFetchCheckoutContext = fetchCheckoutContext as jest.MockedFunction<
   typeof fetchCheckoutContext
 >;
 const mockedFetchOrder = fetchOrder as jest.MockedFunction<typeof fetchOrder>;
+const mockedFetchMailbox = fetchMailbox as jest.MockedFunction<typeof fetchMailbox>;
 
 const catalog: CatalogDto = {
   products: [
@@ -85,6 +86,8 @@ beforeEach(() => {
   mockedResolveCouponCode.mockReset();
   mockedFetchCheckoutContext.mockReset();
   mockedFetchOrder.mockReset();
+  mockedFetchMailbox.mockReset();
+  mockedFetchMailbox.mockResolvedValue({ messages: [] });
   sessionStorage.clear();
 });
 
@@ -119,6 +122,83 @@ describe('App (S1 buyer flow)', () => {
     expect(await screen.findByLabelText('Email')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Mailbox' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Admin' })).not.toBeInTheDocument();
+  });
+
+  it('hides Mailbox and Admin nav links on the review screen reached with no session email', async () => {
+    // Reload with orderId set but buyerEmail cleared (Focus #1): review must
+    // render, and the nav must stay gated — the review phase itself needs no
+    // email, but nothing beyond it may assume one.
+    mockedFetchCatalog.mockResolvedValue(catalog);
+    mockedFetchOrder.mockResolvedValue(snapshot);
+    sessionStorage.setItem('orderId', snapshot.id);
+    render(<App />);
+
+    expect(await screen.findByText('Order review')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Mailbox' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Admin' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the gate working when sessionStorage is unavailable', async () => {
+    mockedFetchCatalog.mockResolvedValue(catalog);
+    const getItem = jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new DOMException('storage blocked', 'SecurityError');
+    });
+    render(<App />);
+
+    // Gate still renders instead of crashing.
+    expect(await screen.findByLabelText('Email')).toBeInTheDocument();
+    getItem.mockRestore();
+  });
+
+  it('a manual currency choice survives navigating away and back (B.16)', async () => {
+    mockedFetchCatalog.mockResolvedValue(catalog);
+    mockedFetchCheckoutContext.mockResolvedValue({ country: 'IE', currency: 'EUR' });
+    const user = userEvent.setup();
+    render(<App />);
+    await passEmailGate(user);
+
+    // Prefill lands (IE/EUR), then the buyer overrides the currency manually.
+    await waitFor(() => {
+      expect(screen.getByLabelText('Currency')).toHaveValue('EUR');
+    });
+    await user.selectOptions(screen.getByLabelText('Currency'), 'GBP');
+
+    // Navigate to Mailbox (unmounts CheckoutForm) and back to Catalog —
+    // the manual choice must survive the remount.
+    await user.click(screen.getByRole('button', { name: 'Mailbox' }));
+    await screen.findByRole('heading', { name: 'Mailbox' });
+    await user.click(screen.getByRole('button', { name: 'Catalog' }));
+    await screen.findByText('Oak Dining Chair');
+
+    expect(screen.getByLabelText('Currency')).toHaveValue('GBP');
+  });
+
+  it('the catalog price highlight follows the prefilled session currency', async () => {
+    mockedFetchCatalog.mockResolvedValue(catalog);
+    mockedFetchCheckoutContext.mockResolvedValue({ country: 'IE', currency: 'EUR' });
+    const user = userEvent.setup();
+    render(<App />);
+    await passEmailGate(user);
+
+    // Checkout currency prefills to EUR — the catalog highlight must follow.
+    await waitFor(() => {
+      const chair = '11111111-1111-1111-1111-111111111111';
+      expect(screen.getByTestId(`price-active-${chair}`)).toHaveTextContent('€92.50');
+    });
+  });
+
+  it('offers a way back to the gate from checkout ("Not you?")', async () => {
+    mockedFetchCatalog.mockResolvedValue(catalog);
+    const user = userEvent.setup();
+    render(<App />);
+    await passEmailGate(user);
+
+    await user.click(screen.getByRole('button', { name: /Not you\?/ }));
+
+    // Back at the gate (its form is uniquely labelled); the session email
+    // is cleared — a typo at the gate is recoverable (review I-5).
+    expect(await screen.findByLabelText('Email gate')).toBeInTheDocument();
+    expect(sessionStorage.getItem('buyerEmail')).toBeNull();
   });
 
   it('restores the session email from sessionStorage on reload', async () => {
@@ -269,7 +349,7 @@ describe('App (S1 buyer flow)', () => {
     expect(screen.queryByText('Order review')).not.toBeInTheDocument();
   });
 
-  it('prefills country and currency from checkout context as the email is typed (finding #8, REQ-04)', async () => {
+  it('prefills country and currency from checkout context for the session email (finding #8, REQ-04)', async () => {
     mockedFetchCatalog.mockResolvedValue(catalog);
     mockedSubmitCheckout.mockResolvedValue(snapshot);
     mockedFetchCheckoutContext.mockResolvedValue({ country: 'IE', currency: 'EUR' });

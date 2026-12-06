@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useRef, useState } from 'react';
+import { FormEvent, MutableRefObject, useEffect, useState } from 'react';
 import {
   CheckoutRequestDto,
   Country,
@@ -25,41 +25,46 @@ const PREFILL_DEBOUNCE_MS = 400;
 export interface CheckoutFormProps {
   products: ProductDto[];
   quantities: Record<string, number>;
-  defaultCountry: Country;
-  defaultCurrency: Currency;
-  /** Called whenever the buyer changes the currency so the app can react (catalog price highlight). */
-  onCurrencyChange?: (currency: Currency) => void;
+  /** Delivery country, owned by App so it survives CheckoutForm unmounts. */
+  country: Country;
+  /** Order currency, owned by App (catalog highlight reads the same value). */
+  currency: Currency;
+  /** B.16 dirty flag, owned by App (lives as long as the state it guards). */
+  selectsDirtyRef: MutableRefObject<boolean>;
+  onCountryChange: (country: Country) => void;
+  onCurrencyChange: (currency: Currency) => void;
   /** Session buyer email from the gate — prefilled, read-only when present. */
   sessionEmail?: string;
+  /** Escape hatch from the read-only session email (review I-5). */
+  onChangeSessionEmail?: () => void;
   onSubmit: (payload: CheckoutRequestDto) => Promise<void>;
 }
 
 export default function CheckoutForm({
   products,
   quantities,
-  defaultCountry,
-  defaultCurrency,
+  country,
+  currency,
+  selectsDirtyRef,
+  onCountryChange,
   onCurrencyChange,
   sessionEmail,
+  onChangeSessionEmail,
   onSubmit,
 }: CheckoutFormProps) {
   const [email, setEmail] = useState(sessionEmail ?? '');
-  const [country, setCountry] = useState<Country>(defaultCountry);
-  const [currency, setCurrency] = useState<Currency>(defaultCurrency);
   const [couponCode, setCouponCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // B.16: a manual country/currency selection wins over the prefill — the
-  // ref is read inside the debounced callback, so a change made while a
-  // prefill request is in flight is still respected.
-  const selectsDirtyRef = useRef(false);
 
   const selected = products.filter((p) => (quantities[p.id] ?? 0) > 0);
 
   // REQ-04 prefill: as the email settles (debounced), load the customer's
   // delivery defaults and prefill the selects. The selects stay fully
   // editable — a prefill is a default, never a lock, and a manual choice
-  // (selectsDirtyRef) is never overwritten.
+  // (selectsDirtyRef, owned by App) is never overwritten. The prefill
+  // reports the currency through onCurrencyChange so App's catalog
+  // highlight follows it (review I-2).
   useEffect(() => {
     const trimmed = email.trim();
     if (trimmed === '') return undefined;
@@ -68,8 +73,8 @@ export default function CheckoutForm({
       fetchCheckoutContext(trimmed)
         .then((context) => {
           if (!cancelled && !selectsDirtyRef.current) {
-            setCountry(context.country);
-            setCurrency(context.currency);
+            onCountryChange(context.country);
+            onCurrencyChange(context.currency);
           }
         })
         .catch(() => {
@@ -80,7 +85,7 @@ export default function CheckoutForm({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [email]);
+  }, [email, onCountryChange, onCurrencyChange, selectsDirtyRef]);
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -128,10 +133,19 @@ export default function CheckoutForm({
           value={email}
           onChange={(e) => setEmail(e.target.value)}
           readOnly={sessionEmail !== undefined}
-          className="border-border-default focus:border-accent w-full rounded-sm border px-3 py-2 text-sm focus:outline-none"
+          className="border-border-default focus:border-accent w-full rounded-sm px-3 py-2 text-sm focus:outline-none"
           placeholder="you@example.com"
           required
         />
+        {sessionEmail !== undefined && onChangeSessionEmail && (
+          <button
+            type="button"
+            onClick={onChangeSessionEmail}
+            className="text-text-secondary mt-1 text-xs underline"
+          >
+            Not you? Change email
+          </button>
+        )}
       </div>
 
       <div className="grid grid-cols-2 gap-4">
@@ -146,7 +160,7 @@ export default function CheckoutForm({
             value={country}
             onChange={(e) => {
               selectsDirtyRef.current = true;
-              setCountry(e.target.value as Country);
+              onCountryChange(e.target.value as Country);
             }}
             className="border-border-default w-full rounded-sm border px-3 py-2 text-sm"
           >
@@ -166,9 +180,7 @@ export default function CheckoutForm({
             value={currency}
             onChange={(e) => {
               selectsDirtyRef.current = true;
-              const next = e.target.value as Currency;
-              setCurrency(next);
-              onCurrencyChange?.(next);
+              onCurrencyChange(e.target.value as Currency);
             }}
             className="border-border-default w-full rounded-sm border px-3 py-2 text-sm"
           >

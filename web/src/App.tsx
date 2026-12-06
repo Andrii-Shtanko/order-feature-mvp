@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AdminOrderDetailDto,
   AdminOrderListItemDto,
@@ -54,8 +54,14 @@ export default function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [quantities, setQuantities] = useState<Record<string, number>>({});
   // Lifted from CheckoutForm so the catalog can highlight the price in the
-  // currency the buyer is actually ordering in (REQ-01 twin-price fix).
+  // currency the buyer is actually ordering in (REQ-01 twin-price fix), and
+  // so a manual choice survives checkout remounts (B.16, review finding
+  // I-1): App never unmounts, so this state outlives Mailbox round-trips.
+  const [country, setCountry] = useState<Country>(DEFAULT_COUNTRY);
   const [currency, setCurrency] = useState<Currency>(DEFAULT_CURRENCY);
+  // B.16 guard: a manual selection beats the email prefill. Lives here (not
+  // in CheckoutForm) so the flag itself survives remounts too.
+  const selectsDirtyRef = useRef(false);
   const [order, setOrder] = useState<OrderSnapshotDto | null>(null);
   // C.20: the admin bearer token + the AuthError fallback pattern live in
   // the useAdminSession hook; phases stay here in App.
@@ -65,8 +71,15 @@ export default function App() {
   const [adminError, setAdminError] = useState<string | null>(null);
   // Email gate: the session buyer email. Null = gate not passed yet — the
   // catalog (and admin/mailbox nav) stay unreachable until an email is
-  // submitted. Restored from sessionStorage so a reload keeps the session.
-  const [buyerEmail, setBuyerEmail] = useState<string | null>(null);
+  // submitted. Lazy-init from sessionStorage (review M-1) so a returning
+  // user never sees the gate flash before the catalog.
+  const [buyerEmail, setBuyerEmail] = useState<string | null>(() => {
+    try {
+      return sessionStorage.getItem('buyerEmail');
+    } catch {
+      return null;
+    }
+  });
 
   const handleGateSubmit = useCallback((email: string) => {
     setBuyerEmail(email);
@@ -77,17 +90,14 @@ export default function App() {
     }
   }, []);
 
-  useEffect(() => {
-    // Restore the session buyer email on load: a reload lands back in the
-    // catalog, same contract as the orderId restore below.
-    let storedEmail: string | null = null;
+  // "Not you?" from checkout: forget the session email and return to the
+  // gate (review I-5 — a typo at the gate must not lock the tab).
+  const handleChangeSessionEmail = useCallback(() => {
+    setBuyerEmail(null);
     try {
-      storedEmail = sessionStorage.getItem('buyerEmail');
+      sessionStorage.removeItem('buyerEmail');
     } catch {
-      /* storage unavailable — the gate asks again */
-    }
-    if (storedEmail) {
-      setBuyerEmail(storedEmail);
+      /* storage unavailable — in-memory reset only */
     }
   }, []);
 
@@ -134,6 +144,18 @@ export default function App() {
 
   const handleSelect = useCallback((productId: string, qty: number) => {
     setQuantities((prev) => ({ ...prev, [productId]: qty }));
+  }, []);
+
+  // Checkout select handlers (B.16: mark the prefill dirty on manual edits)
+  // and prefill reporters (review I-2: the prefill reports the context
+  // currency here too, so the catalog highlight follows it). Stable
+  // identities keep CheckoutForm's prefill effect from re-firing.
+  const handleCountryChange = useCallback((next: Country) => {
+    setCountry(next);
+  }, []);
+
+  const handleCurrencyChange = useCallback((next: Currency) => {
+    setCurrency(next);
   }, []);
 
   const handleCheckout = useCallback(async (payload: CheckoutRequestDto) => {
@@ -386,10 +408,13 @@ export default function App() {
             <CheckoutForm
               products={catalog.products}
               quantities={quantities}
-              defaultCountry={DEFAULT_COUNTRY}
-              defaultCurrency={currency}
-              onCurrencyChange={setCurrency}
+              country={country}
+              currency={currency}
+              selectsDirtyRef={selectsDirtyRef}
+              onCountryChange={handleCountryChange}
+              onCurrencyChange={handleCurrencyChange}
               sessionEmail={buyerEmail ?? undefined}
+              onChangeSessionEmail={handleChangeSessionEmail}
               onSubmit={handleCheckout}
             />
           </aside>

@@ -41,13 +41,19 @@ const products: ProductDto[] = [
   },
 ];
 
-const baseProps = {
+// State ownership note: country/currency live in App (review I-1) — the
+// unit tests drive them through the required props and callbacks, with a
+// local dirty ref mirroring what App holds.
+const baseProps = () => ({
   products,
   quantities: { '11111111-1111-1111-1111-111111111111': 2 },
-  defaultCountry: 'GB' as Country,
-  defaultCurrency: 'GBP' as Currency,
+  country: 'GB' as Country,
+  currency: 'GBP' as Currency,
+  selectsDirtyRef: { current: false } as React.MutableRefObject<boolean>,
+  onCountryChange: jest.fn(),
+  onCurrencyChange: jest.fn(),
   onSubmit: jest.fn<Promise<void>, [CheckoutRequestDto]>(),
-};
+});
 
 describe('CheckoutForm prefill-dirty (B.16)', () => {
   beforeEach(() => {
@@ -59,9 +65,55 @@ describe('CheckoutForm prefill-dirty (B.16)', () => {
     jest.useRealTimers();
   });
 
+  // Lifted-state harness: mirrors what App does — the callback updates the
+  // prop, the dirty ref blocks later prefill writes (review I-1 structure).
+  function renderWithLiftedState(overrides: Partial<Parameters<typeof CheckoutForm>[0]> = {}) {
+    const props = baseProps();
+    let current = { country: props.country, currency: props.currency };
+    const utils = render(
+      <CheckoutForm
+        {...props}
+        {...overrides}
+        country={current.country}
+        currency={current.currency}
+        onCountryChange={(c) => {
+          props.selectsDirtyRef.current = true;
+          current = { ...current, country: c };
+          rerender();
+        }}
+        onCurrencyChange={(c) => {
+          props.selectsDirtyRef.current = true;
+          current = { ...current, currency: c };
+          rerender();
+        }}
+      />,
+    );
+    function rerender() {
+      utils.rerender(
+        <CheckoutForm
+          {...props}
+          {...overrides}
+          country={current.country}
+          currency={current.currency}
+          onCountryChange={(c) => {
+            props.selectsDirtyRef.current = true;
+            current = { ...current, country: c };
+            rerender();
+          }}
+          onCurrencyChange={(c) => {
+            props.selectsDirtyRef.current = true;
+            current = { ...current, currency: c };
+            rerender();
+          }}
+        />,
+      );
+    }
+    return { ...utils, props };
+  }
+
   it('does not overwrite a manually chosen country when prefill resolves (B.16)', async () => {
     mockedFetchCheckoutContext.mockResolvedValue({ country: 'IE', currency: 'EUR' });
-    render(<CheckoutForm {...baseProps} />);
+    renderWithLiftedState();
 
     const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
     // Type the email first so the debounce starts, then change the country
@@ -84,7 +136,7 @@ describe('CheckoutForm prefill-dirty (B.16)', () => {
 
   it('still prefills both selects when the user has not touched them', async () => {
     mockedFetchCheckoutContext.mockResolvedValue({ country: 'IE', currency: 'EUR' });
-    render(<CheckoutForm {...baseProps} />);
+    renderWithLiftedState();
 
     const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
     await user.type(screen.getByLabelText('Email'), 'brendan@example.com');
@@ -98,7 +150,7 @@ describe('CheckoutForm prefill-dirty (B.16)', () => {
 
   it('shows unit price and line total per item row', () => {
     jest.useRealTimers();
-    render(<CheckoutForm {...baseProps} />);
+    render(<CheckoutForm {...baseProps()} />);
 
     // 2 × £79.99: the row shows the qty-scaled line total on the right and
     // the unit price as secondary text — never a bare unit figure that reads
@@ -115,8 +167,8 @@ describe('CheckoutForm prefill-dirty (B.16)', () => {
     jest.useRealTimers();
     render(
       <CheckoutForm
-        {...baseProps}
-        quantities={{ ...baseProps.quantities, '33333333-3333-3333-3333-333333333333': 1 }}
+        {...baseProps()}
+        quantities={{ ...baseProps().quantities, '33333333-3333-3333-3333-333333333333': 1 }}
       />,
     );
 
@@ -135,8 +187,8 @@ describe('CheckoutForm prefill-dirty (B.16)', () => {
     mockedResolveCouponCode.mockResolvedValue({ id: 'coupon-uuid-1' });
     render(
       <CheckoutForm
-        {...baseProps}
-        quantities={{ ...baseProps.quantities, '11111111-1111-1111-1111-111111111111': 2 }}
+        {...baseProps()}
+        quantities={{ ...baseProps().quantities, '11111111-1111-1111-1111-111111111111': 2 }}
         sessionEmail="alice@example.com"
         onSubmit={onSubmit}
       />,
@@ -158,7 +210,7 @@ describe('CheckoutForm prefill-dirty (B.16)', () => {
 
   it('keeps the email editable when no session email is provided', () => {
     jest.useRealTimers();
-    render(<CheckoutForm {...baseProps} />);
+    render(<CheckoutForm {...baseProps()} />);
 
     expect(screen.getByLabelText('Email')).not.toHaveAttribute('readonly');
   });
