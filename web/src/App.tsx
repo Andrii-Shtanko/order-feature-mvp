@@ -84,7 +84,7 @@ export default function App() {
 
   // New-mail toast: polls the session-scoped mailbox while the buyer is
   // signed in — admin transitions and payment confirmations pop a toast.
-  const { toast, dismissToast } = useMailboxNotifications(buyerEmail ?? undefined);
+  const { toast, dismissToast, openMailbox } = useMailboxNotifications(buyerEmail ?? undefined);
 
   const handleGateSubmit = useCallback((email: string) => {
     setBuyerEmail(email);
@@ -394,7 +394,17 @@ export default function App() {
           className="bg-accent fixed bottom-4 left-1/2 z-50 -translate-x-1/2 rounded-md px-4 py-2 text-sm font-medium text-white shadow-md"
         >
           <div className="flex items-center gap-3">
-            <span>{toast}</span>
+            {/* Clickable: jumps to the mailbox and clears the toast. */}
+            <button
+              type="button"
+              onClick={() => {
+                setPhase('mailbox');
+                openMailbox();
+              }}
+              className="text-sm font-medium text-white underline-offset-2 hover:underline"
+            >
+              {toast}
+            </button>
             <button
               type="button"
               onClick={dismissToast}

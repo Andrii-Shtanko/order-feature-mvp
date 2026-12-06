@@ -210,6 +210,50 @@ describe('App (S1 buyer flow)', () => {
     expect(screen.getByLabelText('Email')).toHaveValue('alice@example.com');
   });
 
+  it('opens the mailbox from the new-mail toast', async () => {
+    mockedFetchCheckoutContext.mockResolvedValue({ country: 'GB', currency: 'GBP' });
+    // First poll (on mount) seeds the marker with one old message…
+    mockedFetchMailbox.mockResolvedValueOnce({
+      messages: [
+        {
+          id: 'm1',
+          to: 'alice@example.com',
+          body: 'old',
+          deliveredAt: '2026-12-06T12:00:00.000Z',
+        },
+      ],
+    });
+    // …and every later poll returns a new one on top.
+    mockedFetchMailbox.mockResolvedValue({
+      messages: [
+        {
+          id: 'm2',
+          to: 'alice@example.com',
+          body: 'fresh',
+          deliveredAt: '2026-12-06T12:05:00.000Z',
+        },
+      ],
+    });
+    mockedFetchCatalog.mockResolvedValue(catalog);
+    const user = userEvent.setup();
+    render(<App />);
+    await passEmailGate(user);
+
+    // The toast appears at the next poll tick; clicking it lands in Mailbox.
+    const toast = await screen.findByRole(
+      'button',
+      { name: /new notification/i },
+      { timeout: 15000 },
+    );
+    await user.click(toast);
+
+    expect(
+      await screen.findByRole('heading', { name: 'Mailbox' }),
+    ).toBeInTheDocument();
+    // Toast acknowledged — it does not linger.
+    expect(screen.queryByRole('button', { name: /new notification/i })).not.toBeInTheDocument();
+  }, 20_000);
+
   // Existing-flow helper: every pre-gate test must pass the email gate
   // before it can see the catalog.
   async function passEmailGate(user: ReturnType<typeof userEvent.setup>): Promise<void> {

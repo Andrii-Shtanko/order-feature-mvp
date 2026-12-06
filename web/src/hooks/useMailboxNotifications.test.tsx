@@ -20,13 +20,15 @@ const message = (id: string) => ({
   deliveredAt: '2026-12-06T12:05:00.000Z',
 });
 
-function Harness({ sessionEmail }: { sessionEmail?: string }) {
-  const { toast, dismissToast } = useMailboxNotifications(sessionEmail);
+function Harness({ sessionEmail, onOpen }: { sessionEmail?: string; onOpen?: () => void }) {
+  const { toast, dismissToast, openMailbox } = useMailboxNotifications(sessionEmail);
   return (
     <div>
       {toast && (
         <div role="status" data-testid="mail-toast">
-          {toast}
+          <button type="button" onClick={() => { onOpen?.(); openMailbox(); }}>
+            {toast}
+          </button>
           <button type="button" onClick={dismissToast}>
             Dismiss
           </button>
@@ -92,6 +94,26 @@ describe('useMailboxNotifications', () => {
     await act(async () => {
       await jest.advanceTimersByTimeAsync(10_000);
     });
+    expect(screen.queryByTestId('mail-toast')).not.toBeInTheDocument();
+  });
+
+  it('clicking the toast dismisses it and calls the open-mailbox callback', async () => {
+    mockedFetchMailbox.mockResolvedValue({ messages: [message('m1')] });
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    const onOpen = jest.fn();
+    render(<Harness sessionEmail="alice@example.com" onOpen={onOpen} />);
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(0);
+    });
+
+    mockedFetchMailbox.mockResolvedValue({ messages: [message('m2'), message('m1')] });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(10_000);
+    });
+
+    await user.click(screen.getByRole('button', { name: /new notification/i }));
+    expect(onOpen).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId('mail-toast')).not.toBeInTheDocument();
   });
 

@@ -17,6 +17,8 @@ const POLL_INTERVAL_MS = 10_000;
 export function useMailboxNotifications(sessionEmail?: string): {
   toast: string | null;
   dismissToast: () => void;
+  /** Acknowledge and clear the toast (the app navigates to Mailbox alongside). */
+  openMailbox: () => void;
 } {
   const [toast, setToast] = useState<string | null>(null);
   // Top message id from the most recent successful poll; null until the
@@ -57,5 +59,8 @@ export function useMailboxNotifications(sessionEmail?: string): {
   return {
     toast,
     dismissToast: () => setToast(null),
+    // Clicking the toast acknowledges it — the same marker the poll uses —
+    // so the same message never toasts again.
+    openMailbox: () => setToast(null),
   };
 }
