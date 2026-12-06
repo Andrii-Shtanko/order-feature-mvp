@@ -60,8 +60,9 @@ email field conflict).
   assistant, not objected to): reload lands back in the catalog, same as
   the existing `orderId` behavior.
 - Passing the gate: submit in the modal → `setBuyerEmail` +
-  sessionStorage write. A "change email" affordance is out of scope for
-  this change (buyer can clear sessionStorage manually).
+  sessionStorage write. Superseded during review (I-5): a "Not you? Change
+  email" affordance clears `buyerEmail` and returns to the gate — a typo at
+  the gate must not lock the tab.
 
 ## Left to the builder
 
