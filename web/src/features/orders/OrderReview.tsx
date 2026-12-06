@@ -157,6 +157,21 @@ export default function OrderReview({ order, refetch }: OrderReviewProps) {
   const isPaid = snapshot.paymentStatus === 'paid' || snapshot.status === 'paid';
   const isExpired = snapshot.status === 'expired';
 
+  // Statuses are code words — each pill gets a plain-language explanation of
+  // what it means for this order right now.
+  const ORDER_STATUS_HINTS: Record<string, string> = {
+    pending: 'Created and reserved for you — pay within the time shown.',
+    paid: 'Your order is confirmed and moving forward.',
+    processing: 'Being prepared for handover.',
+    completed: 'Done and closed out. Nothing more to pay or do.',
+    expired: 'Time ran out — the reserved items were released.',
+  };
+  const PAYMENT_STATUS_HINTS: Record<string, string> = {
+    pending: 'Awaiting payment.',
+    paid: 'Payment received in full.',
+    refunded: 'Payment refunded to you.',
+  };
+
   return (
     <section aria-label="Order review" className="space-y-6">
       <div className="flex items-center justify-between gap-3">
@@ -176,9 +191,26 @@ export default function OrderReview({ order, refetch }: OrderReviewProps) {
               {expiredLocally ? '0:00' : formatCountdown(msRemaining)}
             </span>
           )}
-          <StatusPill label={snapshot.status} status={snapshot.status} />
         </div>
       </div>
+
+      {/* What the statuses mean (buyer-facing gloss). */}
+      <dl className="text-text-secondary grid grid-cols-1 gap-1 text-sm sm:grid-cols-2">
+        <div className="flex justify-between gap-3 sm:block">
+          <dt className="text-text-primary text-sm font-medium">Order status</dt>
+          <dd>
+            <StatusPill label={snapshot.status} status={snapshot.status} />{' '}
+            {ORDER_STATUS_HINTS[snapshot.status]}
+          </dd>
+        </div>
+        <div className="flex justify-between gap-3 sm:block">
+          <dt className="text-text-primary text-sm font-medium">Payment status</dt>
+          <dd>
+            <StatusPill label={snapshot.paymentStatus} status={snapshot.paymentStatus} />{' '}
+            {PAYMENT_STATUS_HINTS[snapshot.paymentStatus] ?? 'Awaiting payment.'}
+          </dd>
+        </div>
+      </dl>
 
       {error && (
         <div
