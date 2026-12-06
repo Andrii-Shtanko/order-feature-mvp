@@ -3,7 +3,7 @@ title: 'Browse and place an order (S1 scaffold + checkout)'
 type: feature
 ticket: '1'
 created: '2026-12-05'
-status: built
+status: done
 baseline_revision: 'a874ca8f3c5163146bf6b414df298482e8e8a48a'
 route: full
 route_source: auto

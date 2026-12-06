@@ -3,7 +3,7 @@ title: 'Pay or expire an order (S2 payment + expiry + notification email)'
 type: feature
 ticket: '2'
 created: '2026-12-06'
-status: built
+status: done
 baseline_revision: 'd512553d4a11841bddd9b35e707d6642e9f3bdea'
 route: full
 route_source: auto

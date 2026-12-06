@@ -269,5 +269,31 @@ describe('S3 refunds (integration)', () => {
       const repeat = await request(createApp()).post(`/orders/${paid.id}/refund-request`);
       expect(repeat.status).toBe(409);
     });
+
+    it('repeat payment success on a refunded order reports refunded, not paid (REQ-32 × INV-11 seam)', async () => {
+      const paid = await createPaidOrder();
+      await request(createApp()).post(`/orders/${paid.id}/refund-request`);
+      const token = await login();
+      await request(createApp())
+        .post(`/admin/refunds/${await paymentIdOf(paid.id)}/confirm`)
+        .set('Authorization', `Bearer ${token}`);
+
+      // The idempotent repeat returns the recorded state from the payments
+      // row: paymentStatus 'refunded' (INV-11) and the preserved order
+      // status — consistent with GET /orders/:id, still exactly one row.
+      const repeat = await request(createApp())
+        .post(`/orders/${paid.id}/payments`)
+        .send({ outcome: 'success' });
+      expect(repeat.status).toBe(200);
+      expect(repeat.body.status).toBe('paid');
+      expect(repeat.body.paymentStatus).toBe('refunded');
+
+      const pool = getPool();
+      const payments = await pool.query('SELECT id, status FROM payments WHERE order_id = $1', [
+        paid.id,
+      ]);
+      expect(payments.rows).toHaveLength(1);
+      expect(payments.rows[0]!.status).toBe('refunded');
+    });
   });
 });

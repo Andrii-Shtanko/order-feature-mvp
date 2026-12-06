@@ -129,11 +129,21 @@ export class PaymentService {
     }
 
     // REQ-32 idempotent pre-check runs BEFORE the INV-3 deadline check:
-    // an already-paid order keeps returning its existing success even after
-    // the deadline passes — the recorded success is not retroactively
-    // invalidated. The partial unique index is the second guard (INV-1).
-    if (order.status === 'paid') {
-      return this.snapshotFor(client, order);
+    // an order with a recorded success keeps returning its existing success
+    // even after the deadline passes or an admin has transitioned the order
+    // (processing/completed, S3) — the recorded success is not retroactively
+    // invalidated. Keyed on the payments row, not orders.status: a refunded
+    // payment must report 'refunded' here exactly as GET /orders/:id does
+    // (INV-11), and a transitioned order must not fall into the unpaid
+    // branches below. The partial unique index is the second guard (INV-1).
+    const existingPayment = await client.query<{ id: string; status: string }>(
+      `SELECT id, status FROM payments
+       WHERE order_id = $1 AND status IN ('paid', 'refunded')
+       FOR UPDATE`,
+      [orderId],
+    );
+    if (existingPayment.rows.length > 0) {
+      return this.snapshotFor(client, order, existingPayment.rows[0]!.status);
     }
 
     // INV-3 deadline check against the injected clock — the deadline is
@@ -186,7 +196,9 @@ export class PaymentService {
     // INV-7: the caller's confirmation is built after the COMMIT (this
     // function returns into withTransaction's COMMIT) — email delivery
     // happens later on a worker tick, never inside this transaction.
-    return this.snapshotFor(client, order);
+    // The freshly-recorded success is reported from the order's updated
+    // status: the locked row now reads 'paid' (the guarded UPDATE above).
+    return this.snapshotFor(client, { ...order, status: 'paid' }, 'paid');
   }
 
   /**
@@ -338,6 +350,7 @@ export class PaymentService {
   private async snapshotFor(
     client: PoolClient,
     order: OrderRow,
+    recordedPaymentStatus: string,
   ): Promise<OrderSnapshotDto> {
     const linesResult = await client.query<LineRow>(
       `SELECT ol.product_id, p.name, p.category, ol.qty, ol.qty_in_stock,
@@ -362,14 +375,18 @@ export class PaymentService {
       lineTotal: Number(row.line_total),
     }));
 
-    const paymentStatus: OrderSnapshotDto['paymentStatus'] = 'paid';
+    // Report the recorded state, never a hardcoded one: the order status is
+    // whatever the order actually is (it may have moved on to
+    // processing/completed via S3), and the payment status comes from the
+    // payments row ('paid' or 'refunded') — consistent with GET /orders/:id.
+    const paymentStatus = recordedPaymentStatus as OrderSnapshotDto['paymentStatus'];
     return {
       id: order.id,
       customerId: order.customer_id,
       email: order.email,
       country: order.country as Country,
       currency: order.currency as Currency,
-      status: 'paid',
+      status: order.status as OrderSnapshotDto['status'],
       paymentStatus,
       couponId: order.coupon_id,
       couponCode: order.coupon_code,

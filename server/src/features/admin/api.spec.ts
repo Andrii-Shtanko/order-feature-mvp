@@ -306,6 +306,39 @@ describe('S3 admin API (integration)', () => {
         .send({ to: 'destroyed' });
       expect(res.status).toBe(400);
     });
+
+    it('repeat payment success on a transitioned order returns the existing success with the current status (REQ-32 seam)', async () => {
+      const paid = await createPaidOrder();
+      const token = await login();
+
+      // Advance the order through the admin transitions (S3 seam).
+      await request(createApp())
+        .post(`/admin/orders/${paid.id}/transitions`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ to: 'processing' });
+      await request(createApp())
+        .post(`/admin/orders/${paid.id}/transitions`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ to: 'completed' });
+
+      // The idempotent repeat is the existing success — not a misleading
+      // "expired" 409 — reporting the order's actual (completed) status and
+      // still exactly one payment row.
+      const repeat = await request(createApp())
+        .post(`/orders/${paid.id}/payments`)
+        .send({ outcome: 'success' });
+      expect(repeat.status).toBe(200);
+      expect(repeat.body.status).toBe('completed');
+      expect(repeat.body.paymentStatus).toBe('paid');
+
+      const pool = getPool();
+      const payments = await pool.query<{ status: string }>(
+        'SELECT status FROM payments WHERE order_id = $1',
+        [paid.id],
+      );
+      expect(payments.rows).toHaveLength(1);
+      expect(payments.rows[0]!.status).toBe('paid');
+    });
   });
 
   describe('POST /admin/refunds/:paymentId/confirm (REQ-49–52)', () => {

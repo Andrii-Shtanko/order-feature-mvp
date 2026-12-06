@@ -3,7 +3,7 @@ title: 'Manage orders and full refunds'
 type: feature
 ticket: '3'
 created: '2026-12-06'
-status: built
+status: done
 review: quick
 review_source: pinned
 baseline_revision: '9de3a80'
