@@ -1,20 +1,25 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import OrderReview, { formatCountdown } from './OrderReview';
-import { fetchOrder, payOrder } from '../../api';
+import { fetchOrder, payOrder, requestRefund } from '../../api';
 import { OrderSnapshotDto } from '@order-mvp/shared';
 
 /**
  * Unit tests for the S2 order-review keyframes (EXPERIENCE.md K0–K2c):
  * countdown chip from the server snapshot, pay success (K2a, server-owned
  * totals), simulated failure retry copy (K2b, REQ-30/31), and the expired
- * explanation with hidden pay controls (K2c, REQ-29).
+ * explanation with hidden pay controls (K2c, REQ-29). S3 additions cover
+ * the buyer refund surface: the button appears only in the submitting
+ * session while the payment is Paid (REQ-47), disappears after the
+ * request, and the screen is read-only once the payment is Refunded
+ * (REQ-52, INV-11).
  */
 
 jest.mock('../../api');
 
 const mockedPayOrder = payOrder as jest.MockedFunction<typeof payOrder>;
 const mockedFetchOrder = fetchOrder as jest.MockedFunction<typeof fetchOrder>;
+const mockedRequestRefund = requestRefund as jest.MockedFunction<typeof requestRefund>;
 
 const pendingSnapshot: OrderSnapshotDto = {
   id: '99999999-9999-9999-9999-999999999999',
@@ -53,6 +58,8 @@ const pendingSnapshot: OrderSnapshotDto = {
 beforeEach(() => {
   mockedPayOrder.mockReset();
   mockedFetchOrder.mockReset();
+  mockedRequestRefund.mockReset();
+  sessionStorage.clear();
 });
 
 describe('formatCountdown', () => {
@@ -206,5 +213,67 @@ describe('OrderReview', () => {
     });
     expect(refetch).toHaveBeenCalledTimes(2);
     jest.useRealTimers();
+  });
+
+  // --- S3 refund surface (REQ-46/47/52, INV-9/11) ---------------------------
+
+  const paidSnapshot: OrderSnapshotDto = {
+    ...pendingSnapshot,
+    status: 'paid',
+    paymentStatus: 'paid',
+  };
+
+  it('shows the refund button only in the submitting session while Paid (REQ-46/47)', async () => {
+    sessionStorage.setItem('orderId', pendingSnapshot.id);
+    mockedRequestRefund.mockResolvedValue({ refundRequested: true });
+    render(<OrderReview order={paidSnapshot} refetch={jest.fn()} />);
+
+    expect(screen.getByTestId('request-refund')).toBeInTheDocument();
+
+    const user = userEvent.setup();
+    await user.click(screen.getByTestId('request-refund'));
+
+    expect(mockedRequestRefund).toHaveBeenCalledWith(pendingSnapshot.id);
+    await waitFor(() => {
+      expect(screen.getByTestId('refund-requested-note')).toBeInTheDocument();
+    });
+    // One request per order (INV-9): the button is gone after the request.
+    expect(screen.queryByTestId('request-refund')).not.toBeInTheDocument();
+  });
+
+  it('hides the refund button outside the submitting session (REQ-46)', () => {
+    sessionStorage.setItem('orderId', '88888888-8888-8888-8888-888888888888');
+    render(<OrderReview order={paidSnapshot} refetch={jest.fn()} />);
+    expect(screen.queryByTestId('request-refund')).not.toBeInTheDocument();
+  });
+
+  it('hides the refund button when the payment is not Paid', () => {
+    sessionStorage.setItem('orderId', pendingSnapshot.id);
+    render(<OrderReview order={pendingSnapshot} refetch={jest.fn()} />);
+    expect(screen.queryByTestId('request-refund')).not.toBeInTheDocument();
+  });
+
+  it('is read-only once the payment is Refunded (REQ-52, INV-11)', async () => {
+    sessionStorage.setItem('orderId', pendingSnapshot.id);
+    const refunded: OrderSnapshotDto = { ...paidSnapshot, paymentStatus: 'refunded' };
+    render(<OrderReview order={refunded} refetch={jest.fn()} />);
+
+    expect(screen.queryByTestId('request-refund')).not.toBeInTheDocument();
+    expect(screen.getByTestId('refunded-note')).toBeInTheDocument();
+  });
+
+  it('surfaces the server rejection copy for an ineligible refund request', async () => {
+    sessionStorage.setItem('orderId', pendingSnapshot.id);
+    mockedRequestRefund.mockRejectedValue(
+      new Error('A full refund has already been requested for this order.'),
+    );
+    render(<OrderReview order={paidSnapshot} refetch={jest.fn()} />);
+
+    const user = userEvent.setup();
+    await user.click(screen.getByTestId('request-refund'));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'A full refund has already been requested for this order.',
+    );
   });
 });

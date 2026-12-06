@@ -89,6 +89,74 @@ Request (`PaymentRequestDto` — Payment Simulator, no real gateway):
   temporary failure never duplicates a message (REQ-36, OQ-3). Email failure
   never touches payment or order state (REQ-37, INV-6).
 
+## POST /admin/login — Demo admin login (S3 owns, REQ-42)
+
+Request: `{ "username": "admin", "password": "admin-demo" }` (defaults from
+server config, env-overridable via `ADMIN_USERNAME` / `ADMIN_PASSWORD`).
+
+- `200` — `{ "token": "<opaque hex>" }`. The token is cryptographically
+  random and held in an in-memory Map (MVP: single API instance; a restart
+  invalidates issued tokens).
+- `401` — invalid or missing credentials, one generic message that never
+  reveals which part failed (REQ-42).
+
+All `/admin/*` seams below require `Authorization: Bearer <token>`; a
+missing or unknown token is a generic `401` (INV-5).
+
+## GET /admin/orders — Admin orders list (S3 owns, REQ-40)
+
+- `200` — `{ "orders": AdminOrderListItemDto[] }`: `id`, `email`, `country`,
+  `currency`, `status`, `paymentStatus`, `refundRequested`, `total`,
+  `createdAt`. Newest first.
+- `401` — no/invalid bearer (INV-5).
+
+## GET /admin/orders/:id — Admin order detail (S3 owns, REQ-41)
+
+- `200` — `AdminOrderDetailDto`: the buyer snapshot fields plus
+  `history: OrderStatusHistoryEntryDto[]` (`fromStatus`, `toStatus`,
+  `changedAt`, `actor` — append-only, oldest first), `refundRequested`
+  (INV-9 flag) and `paymentId` (the successful payment, for the refund
+  confirm seam).
+- `404` — unknown order id (same generic shape as the buyer view).
+
+## POST /admin/orders/:id/transitions — Admin order transition (S3 owns, REQ-43/44/45)
+
+Request: `{ "to": "processing" | "completed" }` — the only valid targets,
+`paid → processing` and `processing → completed` (INV-5: paid-only
+administration).
+
+- `200` — the updated `AdminOrderDetailDto`; the transition and its history
+  row (actor `admin`) commit in one transaction as a guarded
+  `UPDATE orders SET status = $to WHERE id = $1 AND status = $from`.
+- `409` — unpaid (`pending`/`expired`) or invalid/repeated transition; the
+  rowcount guard writes nothing (REQ-44/45).
+- `400` — malformed body (`to` not an order status).
+
+## POST /orders/:id/refund-request — Buyer full-refund request (S3 owns, REQ-47/48)
+
+No request body. UI scoping: sent only from the submitting browser session
+(REQ-46/47); the server enforces the real eligibility rules (INV-9).
+
+- `200` — `{ "refundRequested": true }`; `payments.refund_requested_at` is
+  set (migration 0003). Accepted only when the payment is `paid` and the
+  order is `paid`/`processing`/`completed` (REQ-48). The refund itself is
+  simulated locally (INV-10) and creates no notification intents or emails.
+- `409` — repeat request (INV-9), non-paid payment, or order still
+  `pending`/`expired` (REQ-48).
+- `404` — unknown order id.
+
+## POST /admin/refunds/:paymentId/confirm — Admin refund confirm (S3 owns, REQ-49–52)
+
+Requires the admin bearer (INV-5). No request body.
+
+- `200` — `{ "paymentId", "orderId", "paymentStatus": "refunded",
+  "orderStatus" }`. One rowcount-guarded `UPDATE payments SET status =
+  'refunded' WHERE id = $1 AND status = 'paid'`; the order status is never
+  touched (INV-11) and customer counters never change (REQ-53).
+- `409` — no buyer request on the payment (INV-9), payment not `paid`, or
+  already `refunded` (REQ-52).
+- `404` — unknown payment id.
+
 ## Status enums (shared, frozen for S1–S3)
 
 - `OrderStatus`: `pending | paid | processing | completed | expired`
@@ -98,5 +166,5 @@ Request (`PaymentRequestDto` — Payment Simulator, no real gateway):
 S2 introduces the `payments`, `notification_intents`, `mailbox_messages`,
 `order_status_history` tables and the `stock_reservations.released_at`
 column (migration 0002); S1 creates only the pending order state they
-consume. No admin or refund logic exists in S1/S2 (S3 scope, plan "Never"
-boundary).
+consume. S3 adds `payments.refund_requested_at` (migration 0003) and the
+admin/refund seams above.

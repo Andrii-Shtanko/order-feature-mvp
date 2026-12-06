@@ -59,6 +59,21 @@ npm run dev:web                # http://localhost:5173 (proxies /api -> :4000)
 
 The S2 API surface is `POST /orders/:id/payments` (`{ "outcome": "success" | "failure" }`) and `GET /mailbox` — see `shared/contract.yaml` for the exact seams.
 
+## Admin walkthrough (S3)
+
+1. Open `http://localhost:5173` and click **Admin** in the header. Sign in with the demo credentials — **`admin` / `admin-demo`** (override with `ADMIN_USERNAME` / `ADMIN_PASSWORD` env vars on the API). Invalid or missing credentials are rejected with a generic 401 (REQ-42).
+2. After login you land on the **orders list** (`GET /admin/orders`): every order with its order status, payment status, refund-request column and server-owned total (REQ-40). Every admin call carries the bearer token issued at login; without it, any `/admin/*` call is a 401 and the UI returns to the login screen (INV-5). The token is held in memory only — reloading the page returns you to login.
+3. Click an order id to open the **admin order detail** (`GET /admin/orders/:id`): customer, lines, amounts, country/currency, coupon, the append-only status history (actor `buyer`/`admin`/`worker`) and the refund-request flag (REQ-41). Unknown ids render "Order not found".
+4. **Process a paid order** — on a `Paid` order, click **Mark processing**, then **Mark completed**. Each transition is a guarded `UPDATE … WHERE status = <expected>` plus a history row with actor `admin` in one transaction (REQ-43). On an unpaid (`Pending`) order the buttons are disabled with an explanation, and the server would reject the call with 409 anyway (REQ-44). Invalid or repeated transitions are rejected with 409 (REQ-45).
+
+## Refund walkthrough (S3)
+
+1. **Buyer request** — after paying an order (S2 walkthrough step 2), the order review screen shows **Request full refund** (it appears only in the browser session that submitted the order — sessionStorage-based session scoping, REQ-46/47; this is an MVP caveat, not a security boundary: the server enforces the real eligibility rules). The server accepts the request only while the payment is `Paid` and the order is `Paid`, `Processing` or `Completed` (REQ-48), and only once per order (INV-9) — a repeat is a 409. After the request the surface switches to a read-only "requested" note.
+2. **Admin confirm** — sign in as admin, open the order: the refund-requested panel shows **Confirm full refund**. Confirming runs a rowcount-guarded `UPDATE payments SET status = 'refunded' WHERE id = $1 AND status = 'paid'` (REQ-49/50): the payment becomes `Refunded`, the order status is preserved (INV-11), the refund is simulated locally — no external provider and no notification emails are created (INV-10), and the customer's completed/abandoned counters never change (REQ-53).
+3. **Rejections** — confirming without a buyer request, or after the payment is already `Refunded`, is a 409 (REQ-52). The buyer review screen reads "This order has been fully refunded." once the snapshot refetches.
+
+The S3 API surface is `POST /admin/login`, `GET /admin/orders`, `GET /admin/orders/:id`, `POST /admin/orders/:id/transitions` (`{ "to": "processing" | "completed" }`), `POST /orders/:id/refund-request` and `POST /admin/refunds/:paymentId/confirm`.
+
 ### Fixture data (seeded at API start, idempotent)
 
 - Customers: `alice@example.com` (GB/GBP), `brendan@example.com` (IE/EUR), `sinead@example.com` (IE/GBP)
@@ -80,7 +95,18 @@ npm run test:coverage -w server
 npm run test:coverage -w web
 ```
 
-Integration tests (`server/src/features/checkout/api.spec.ts`, `server/src/features/payments/api.spec.ts`, `server/src/worker.spec.ts`) run against the Docker Postgres and cover the S1+S2 I/O matrices: catalog (REQ-01), identity (REQ-02/03), country/currency (REQ-04/05/06), stock limits/reservation/backorder (REQ-07..11), coupons (REQ-12..17, INV-8), VAT (REQ-18/19), rounding (REQ-21/22), the pending snapshot with `expiresAt` (+10 min) (REQ-15/24/25, INV-2), server-owned totals (INV-4), and the buyer order view (`GET /orders/:id`); the S2 suites cover the payment transaction (REQ-28/33/34/38), idempotent repeat (REQ-32, INV-1), late rejection (REQ-29, INV-3), failure + retry (REQ-30/31), manual-clock expiry with release-exactly-once (REQ-25/26/27/39, AD-2 — tests inject a `ManualClock`, never waiting ten real minutes), and flaky-transport retry with mailbox dedup (REQ-35/36/37, OQ-3).
+Integration tests (`server/src/features/checkout/api.spec.ts`, `server/src/features/payments/api.spec.ts`, `server/src/worker.spec.ts`, `server/src/features/admin/api.spec.ts`, `server/src/features/payments/refunds.spec.ts`) run against the Docker Postgres and cover the S1+S2 I/O matrices: catalog (REQ-01), identity (REQ-02/03), country/currency (REQ-04/05/06), stock limits/reservation/backorder (REQ-07..11), coupons (REQ-12..17, INV-8), VAT (REQ-18/19), rounding (REQ-21/22), the pending snapshot with `expiresAt` (+10 min) (REQ-15/24/25, INV-2), server-owned totals (INV-4), and the buyer order view (`GET /orders/:id`); the S2 suites cover the payment transaction (REQ-28/33/34/38), idempotent repeat (REQ-32, INV-1), late rejection (REQ-29, INV-3), failure + retry (REQ-30/31), manual-clock expiry with release-exactly-once (REQ-25/26/27/39, AD-2 — tests inject a `ManualClock`, never waiting ten real minutes), and flaky-transport retry with mailbox dedup (REQ-35/36/37, OQ-3). The S3 suites cover the admin I/O matrix: demo login success/failure (REQ-42), unauthenticated admin access (INV-5), orders list/detail with history (REQ-40/41), valid/unpaid/invalid transitions (REQ-43/44/45), refund request eligibility/once/order-states (REQ-47/48, INV-9), admin confirm and repeat rejection (REQ-49–52, INV-10/11) and unchanged customer counters (REQ-53) — each run isolated in a throwaway Postgres schema (`PG_SEARCH_PATH`).
+
+Coverage reports actual (non-thresholded) figures for review (REQ-56):
+
+```bash
+npm run test:coverage -w server   # lcov + text summary, written to server/coverage/
+npm run test:coverage -w web      # lcov + text summary, written to web/coverage/
+```
+
+## Architecture deliverable
+
+The epic's technical design — production components, infrastructure, responsibilities, and data flows (including the refund and admin flows) — lives in [`_bmad-output/epic-order-lifecycle-mvp/arch-epic-order-lifecycle-mvp/arch-epic-order-lifecycle-mvp.md`](\_bmad-output/epic-order-lifecycle-mvp/arch-epic-order-lifecycle-mvp/arch-epic-order-lifecycle-mvp.md) (REQ-55).
 
 ## Engineering decisions recorded
 
@@ -95,4 +121,4 @@ Integration tests (`server/src/features/checkout/api.spec.ts`, `server/src/featu
 
 - S1 "Browse and place an order" — implemented (this tree)
 - S2 "Pay or expire an order" — implemented (this tree): payments, expiry worker, notification delivery, mailbox
-- S3 "Manage orders and full refunds" — pending
+- S3 "Manage orders and full refunds" — implemented (this tree): admin login/list/detail/transitions, buyer refund request, admin refund confirm

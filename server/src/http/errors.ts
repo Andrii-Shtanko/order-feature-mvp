@@ -36,6 +36,11 @@ export function notFound(message: string): HttpError {
   return new HttpError(404, message);
 }
 
+/** Missing/invalid credentials or bearer token (REQ-42, INV-5). */
+export function unauthorized(message = 'Unauthorized.'): HttpError {
+  return new HttpError(401, message);
+}
+
 export function errorHandler(
   err: unknown,
   _req: Request,

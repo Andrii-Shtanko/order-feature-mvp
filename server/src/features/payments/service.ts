@@ -1,5 +1,10 @@
 import { Pool, PoolClient } from 'pg';
-import { Country, Currency, OrderSnapshotDto } from '@order-mvp/shared';
+import {
+  Country,
+  Currency,
+  OrderSnapshotDto,
+  PaymentStatus,
+} from '@order-mvp/shared';
 import { withTransaction } from '../../db/pool';
 import { conflict, notFound, unprocessable } from '../../http/errors';
 import { Clock } from '../../time/clock';
@@ -55,6 +60,24 @@ interface LineRow {
 export interface PaymentRequest {
   outcome: 'success' | 'failure';
 }
+
+const REFUND_REQUEST_DUPLICATE_MESSAGE =
+  'A full refund has already been requested for this order.';
+const REFUND_REQUEST_NOT_PAID_MESSAGE =
+  'A full refund can only be requested for a paid payment.';
+const REFUND_REQUEST_ORDER_STATE_MESSAGE =
+  'A full refund cannot be requested in this order state.';
+const REFUND_CONFIRM_NO_REQUEST_MESSAGE =
+  'No full refund has been requested for this payment.';
+const REFUND_CONFIRM_NOT_PAID_MESSAGE =
+  'Only a paid payment can be refunded.';
+
+/** Order states from which a buyer refund request is accepted (REQ-48). */
+const REFUNDABLE_ORDER_STATUSES: ReadonlySet<string> = new Set([
+  'paid',
+  'processing',
+  'completed',
+]);
 
 export class PaymentService {
   constructor(
@@ -178,6 +201,118 @@ export class PaymentService {
       [orderId],
     );
     return result.rows.length > 0;
+  }
+
+  /**
+   * Buyer full-refund request (REQ-47/48, INV-9): accepted once, when the
+   * payment is `paid` and the order is `paid`/`processing`/`completed`.
+   * Sets `refund_requested_at` as the single-request flag; a repeat request
+   * is a 409. The refund itself stays simulated and local (INV-10) — no
+   * intents or emails are created here.
+   */
+  async requestRefund(orderId: string): Promise<{ refundRequested: boolean }> {
+    return withTransaction(async (client) => {
+      // Lock the order row: serialises concurrent refund requests for this
+      // order (same FOR UPDATE pattern as `pay`).
+      const orderResult = await client.query<{ id: string; status: string }>(
+        `SELECT o.id, o.status FROM orders o WHERE o.id = $1 FOR UPDATE OF o`,
+        [orderId],
+      );
+      const order = orderResult.rows[0];
+      if (!order) {
+        throw notFound('Order not found.');
+      }
+
+      // REQ-48: only a progressed (paid) order state accepts a request.
+      if (!REFUNDABLE_ORDER_STATUSES.has(order.status)) {
+        throw conflict(REFUND_REQUEST_ORDER_STATE_MESSAGE);
+      }
+
+      // Lock the payment row too, so the flag check + write are atomic.
+      const paymentResult = await client.query<{
+        id: string;
+        status: string;
+        refund_requested_at: Date | null;
+      }>(
+        `SELECT id, status, refund_requested_at FROM payments
+         WHERE order_id = $1 AND status IN ('paid', 'refunded')
+         FOR UPDATE`,
+        [orderId],
+      );
+      const payment = paymentResult.rows[0];
+      if (!payment) {
+        throw conflict(REFUND_REQUEST_NOT_PAID_MESSAGE);
+      }
+
+      // INV-9: exactly one request per order — the flag is the marker.
+      if (payment.refund_requested_at !== null || payment.status === 'refunded') {
+        throw conflict(REFUND_REQUEST_DUPLICATE_MESSAGE);
+      }
+
+      const now = this.clock.now();
+      await client.query(
+        `UPDATE payments SET refund_requested_at = $2 WHERE id = $1`,
+        [payment.id, now],
+      );
+      return { refundRequested: true };
+    });
+  }
+
+  /**
+   * Admin refund confirm (REQ-49/50/51/52, INV-9/10/11): one guarded
+   * `UPDATE payments SET status='refunded' WHERE id=$1 AND status='paid'`
+   * rowcount-guarded like `pay`'s UPDATE. Rowcount 0 means the payment was
+   * not paid (already refunded / never paid) — 409, nothing written. The
+   * order status is never touched (INV-11); customer counters stay as they
+   * are (REQ-53 — no increments anywhere in this path).
+   */
+  async confirmRefund(
+    paymentId: string,
+  ): Promise<{ paymentId: string; orderId: string; paymentStatus: PaymentStatus; orderStatus: string }> {
+    return withTransaction(async (client) => {
+      const paymentResult = await client.query<{
+        id: string;
+        order_id: string;
+        status: string;
+        refund_requested_at: Date | null;
+      }>(
+        `SELECT id, order_id, status, refund_requested_at FROM payments
+         WHERE id = $1
+         FOR UPDATE`,
+        [paymentId],
+      );
+      const payment = paymentResult.rows[0];
+      if (!payment) {
+        throw notFound('Payment not found.');
+      }
+
+      // INV-9: the admin can only confirm a payment the buyer requested.
+      if (payment.refund_requested_at === null) {
+        throw conflict(REFUND_CONFIRM_NO_REQUEST_MESSAGE);
+      }
+
+      // INV-1: the guarded UPDATE is the state guard — a refunded payment
+      // fails this WHERE and the repeat confirm is a 409 (REQ-52).
+      const refunded = await client.query<{ id: string }>(
+        `UPDATE payments SET status = 'refunded' WHERE id = $1 AND status = 'paid' RETURNING id`,
+        [paymentId],
+      );
+      if (refunded.rows.length === 0) {
+        throw conflict(REFUND_CONFIRM_NOT_PAID_MESSAGE);
+      }
+
+      // INV-11: read the order status only — refund preserves it.
+      const orderResult = await client.query<{ status: string }>(
+        `SELECT status FROM orders WHERE id = $1`,
+        [payment.order_id],
+      );
+      return {
+        paymentId: payment.id,
+        orderId: payment.order_id,
+        paymentStatus: 'refunded',
+        orderStatus: orderResult.rows[0]!.status,
+      };
+    });
   }
 
   /**

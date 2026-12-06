@@ -1,4 +1,8 @@
 import {
+  AdminLoginResponseDto,
+  AdminOrderDetailDto,
+  AdminOrderListItemDto,
+  AdminRefundConfirmResponseDto,
   ApiErrorDto,
   CatalogDto,
   CheckoutRequestDto,
@@ -6,6 +10,7 @@ import {
   Currency,
   MailboxDto,
   OrderSnapshotDto,
+  OrderStatus,
   PaymentOutcome,
 } from '@order-mvp/shared';
 
@@ -71,4 +76,91 @@ export function payOrder(orderId: string, outcome: PaymentOutcome): Promise<Orde
 /** Local mailbox read seam (REQ-35); empty mailbox renders an empty list. */
 export function fetchMailbox(): Promise<MailboxDto> {
   return fetch('/api/mailbox').then((res) => parse<MailboxDto>(res));
+}
+
+// --- Admin + refund API (S3) -------------------------------------------------
+
+/**
+ * AuthError distinguishes "access denied" (401) from other failures so the
+ * admin UI can return to the login phase without inventing a redirect
+ * router (INV-5: every /admin/* call may be rejected with 401).
+ */
+export class AuthError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'AuthError';
+  }
+}
+
+async function parseWithAuth<T>(res: Response): Promise<T> {
+  if (res.status === 401) {
+    throw new AuthError('Unauthorized.');
+  }
+  const body = (await res.json().catch(() => null)) as (T & ApiErrorDto) | null;
+  if (!res.ok) {
+    throw new Error(body?.error ?? 'Something went wrong. Please try again.');
+  }
+  return body as T;
+}
+
+function authHeaders(token: string): Record<string, string> {
+  return { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+}
+
+/** Demo admin login (REQ-42): exchanges credentials for a bearer token. */
+export function adminLogin(username: string, password: string): Promise<AdminLoginResponseDto> {
+  return fetch('/api/admin/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password }),
+  }).then((res) => parse<AdminLoginResponseDto>(res));
+}
+
+/** GET /admin/orders (REQ-40). */
+export function fetchAdminOrders(token: string): Promise<{ orders: AdminOrderListItemDto[] }> {
+  return fetch('/api/admin/orders', { headers: authHeaders(token) }).then((res) =>
+    parseWithAuth<{ orders: AdminOrderListItemDto[] }>(res),
+  );
+}
+
+/** GET /admin/orders/:id (REQ-41) — snapshot fields + history + refund flag. */
+export function fetchAdminOrder(token: string, orderId: string): Promise<AdminOrderDetailDto> {
+  return fetch(`/api/admin/orders/${orderId}`, { headers: authHeaders(token) }).then((res) =>
+    parseWithAuth<AdminOrderDetailDto>(res),
+  );
+}
+
+/** POST /admin/orders/:id/transitions (REQ-43/44/45). */
+export function submitAdminTransition(
+  token: string,
+  orderId: string,
+  to: OrderStatus,
+): Promise<AdminOrderDetailDto> {
+  return fetch(`/api/admin/orders/${orderId}/transitions`, {
+    method: 'POST',
+    headers: authHeaders(token),
+    body: JSON.stringify({ to }),
+  }).then((res) => parseWithAuth<AdminOrderDetailDto>(res));
+}
+
+/** POST /admin/refunds/:paymentId/confirm (REQ-49–52). */
+export function confirmAdminRefund(
+  token: string,
+  paymentId: string,
+): Promise<AdminRefundConfirmResponseDto> {
+  return fetch(`/api/admin/refunds/${paymentId}/confirm`, {
+    method: 'POST',
+    headers: authHeaders(token),
+  }).then((res) => parseWithAuth<AdminRefundConfirmResponseDto>(res));
+}
+
+/**
+ * Buyer full-refund request (REQ-47/48) — sent from the confirmation
+ * session only; the server enforces eligibility and the one-request rule.
+ */
+export function requestRefund(orderId: string): Promise<{ refundRequested: boolean }> {
+  return fetch(`/api/orders/${orderId}/refund-request`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+  }).then((res) => parse<{ refundRequested: boolean }>(res));
 }

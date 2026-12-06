@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { OrderSnapshotDto, PaymentOutcome } from '@order-mvp/shared';
-import { payOrder } from '../../api';
+import { payOrder, requestRefund } from '../../api';
 import { formatMoney, STATUS_COLORS } from '../../format';
 
 /**
- * Order review screen (S2) — EXPERIENCE.md keyframes K0–K2c:
+ * Order review screen (S2/S3) — EXPERIENCE.md keyframes K0–K2c:
  * - K0: snapshot with pay buttons and the countdown chip `m:ss` from
  *   `expiresAt` (display-only; every state decision is a server response).
  * - K1: `Paying…` — buttons disabled while the request is in flight.
@@ -15,6 +15,11 @@ import { formatMoney, STATUS_COLORS } from '../../format';
  * - K2c: expired — pay controls disappear and the expired explanation
  *   shows (REQ-29); the state always comes from a refetched snapshot, the
  *   client never flips status locally.
+ *
+ * S3 adds the buyer refund surface: «Request full refund» appears only in
+ * the submitting browser session (sessionStorage orderId, REQ-46/47) while
+ * the payment is `Paid`, and the screen is read-only about the refund once
+ * the payment is `Refunded` (REQ-52, INV-11).
  */
 
 export interface OrderReviewProps {
@@ -44,6 +49,11 @@ export default function OrderReview({ order, refetch }: OrderReviewProps) {
   // the sole re-fire driver for the recovery effect, so `refetch` identity
   // churn (App's refetchOrder depends on [order]) cannot re-trigger it.
   const [refetchAttempt, setRefetchAttempt] = useState(0);
+  const [refundRequesting, setRefundRequesting] = useState(false);
+  // Optimistic marker for this session's refund request — the server flag
+  // is authoritative; the buyer view of the refund state itself is the
+  // paymentStatus (`Refunded`) from a refetched snapshot.
+  const [refundRequested, setRefundRequested] = useState(false);
   // Latest refetch fn, read through a ref so its changing identity never
   // lands in the effect's dependency list.
   const refetchRef = useRef(refetch);
@@ -109,6 +119,32 @@ export default function OrderReview({ order, refetch }: OrderReviewProps) {
       setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
     } finally {
       setPaying(false);
+    }
+  }
+
+  // REQ-46/47 session scope: the refund surface exists only in the browser
+  // session that submitted the order (sessionStorage orderId set by the
+  // checkout flow). Storage being unavailable simply hides the button.
+  const [sessionOrderId] = useState<string | null>(() => {
+    try {
+      return sessionStorage.getItem('orderId');
+    } catch {
+      return null;
+    }
+  });
+  const inSubmittingSession = sessionOrderId === snapshot.id;
+
+  async function handleRefundRequest() {
+    if (refundRequesting) return;
+    setError(null);
+    setRefundRequesting(true);
+    try {
+      await requestRefund(snapshot.id);
+      setRefundRequested(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
+    } finally {
+      setRefundRequesting(false);
     }
   }
 
@@ -228,6 +264,38 @@ export default function OrderReview({ order, refetch }: OrderReviewProps) {
       {isPaid && (
         <p className="text-accent text-sm" data-testid="confirmation-note">
           Payment confirmed. A confirmation email is on its way to your mailbox.
+        </p>
+      )}
+
+      {/* Buyer refund surface (REQ-47/48, REQ-52, INV-11): only in the
+          submitting session, only while the payment is `Paid`; after
+          `Refunded` the surface is read-only. The one-request rule and
+          eligibility are enforced by the server (INV-9). */}
+      {isPaid && inSubmittingSession && snapshot.paymentStatus === 'paid' && !refundRequested && (
+        <div className="border-border-default rounded-md border px-4 py-3">
+          <button
+            type="button"
+            data-testid="request-refund"
+            disabled={refundRequesting}
+            onClick={() => void handleRefundRequest()}
+            className="border-status-refunded text-status-refunded hover:bg-status-refunded/10 rounded-md border px-4 py-2 text-sm font-medium disabled:opacity-50"
+          >
+            {refundRequesting ? 'Requesting…' : 'Request full refund'}
+          </button>
+          <p className="text-text-secondary mt-2 text-xs">
+            You can request one full refund for this order. An administrator will confirm it.
+          </p>
+        </div>
+      )}
+      {refundRequested && snapshot.paymentStatus === 'paid' && (
+        <p className="text-status-refunded text-sm" data-testid="refund-requested-note">
+          Full refund requested. An administrator will review it — the order status stays
+          unchanged until then.
+        </p>
+      )}
+      {snapshot.paymentStatus === 'refunded' && (
+        <p className="text-status-refunded text-sm" data-testid="refunded-note">
+          This order has been fully refunded.
         </p>
       )}
     </section>

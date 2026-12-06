@@ -1,6 +1,7 @@
 import { Pool, PoolClient } from 'pg';
 import { migration as initMigration } from './migrations/0001_init';
 import { migration as paymentsMigration } from './migrations/0002_payments_notifications';
+import { migration as refundsMigration } from './migrations/0003_refunds';
 
 /**
  * Test-only migration helper: applies all registered migrations to a
@@ -24,6 +25,7 @@ const MIGRATIONS: RegisteredMigration[] = [
     name: '0002_payments_notifications',
     up: paymentsMigration.up as RegisteredMigration['up'],
   },
+  { name: '0003_refunds', up: refundsMigration.up as RegisteredMigration['up'] },
 ];
 
 export async function runMigrationsInSchema(

@@ -140,3 +140,67 @@ export interface MailboxMessageDto {
 export interface MailboxDto {
   messages: MailboxMessageDto[];
 }
+
+/**
+ * S3 admin/refund DTOs. These extend the admin surface without touching the
+ * buyer snapshot shape above (plan boundary: never change OrderSnapshotDto).
+ */
+
+/** Admin login request — demo credentials from server config (REQ-42). */
+export interface AdminLoginRequestDto {
+  username: string;
+  password: string;
+}
+
+/** Admin login success response — an opaque bearer token. */
+export interface AdminLoginResponseDto {
+  token: string;
+}
+
+/** One row of `GET /admin/orders` (REQ-40): order + payment statuses. */
+export interface AdminOrderListItemDto {
+  id: string;
+  email: string;
+  country: Country;
+  currency: Currency;
+  status: OrderStatus;
+  paymentStatus: PaymentStatus;
+  refundRequested: boolean;
+  total: number;
+  createdAt: string;
+}
+
+/** One entry of the append-only status history (REQ-41). */
+export interface OrderStatusHistoryEntryDto {
+  fromStatus: string;
+  toStatus: string;
+  /** ISO-8601 timestamp of the transition. */
+  changedAt: string;
+  /** 'buyer' | 'admin' | 'worker'. */
+  actor: string;
+}
+
+/**
+ * `GET /admin/orders/:id` (REQ-41): the buyer snapshot fields plus the
+ * status history and the refund-request flag.
+ */
+export interface AdminOrderDetailDto extends OrderSnapshotDto {
+  history: OrderStatusHistoryEntryDto[];
+  /** True when the buyer has requested a full refund (INV-9 flag). */
+  refundRequested: boolean;
+  /** The successful payment id when one exists (admin refund confirm seam). */
+  paymentId: string | null;
+}
+
+/** Body of `POST /admin/orders/:id/transitions` (REQ-43). */
+export interface TransitionRequestDto {
+  to: OrderStatus;
+}
+
+/** Admin refund confirm response (REQ-49/50). */
+export interface AdminRefundConfirmResponseDto {
+  paymentId: string;
+  orderId: string;
+  paymentStatus: PaymentStatus;
+  orderStatus: OrderStatus;
+}

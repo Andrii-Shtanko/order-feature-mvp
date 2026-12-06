@@ -11,6 +11,7 @@ import { ordersService } from './features/orders/service';
 import { registerOrderRoutes } from './features/orders/routes';
 import { paymentService } from './features/payments/service';
 import { registerPaymentRoutes } from './features/payments/routes';
+import { registerAdminAuthRoutes } from './features/admin/routes';
 import { registerMailboxRoutes } from './features/mailbox/routes';
 import { systemClock } from './time/clock';
 
@@ -33,6 +34,7 @@ export function createApp(): Express {
   );
   registerOrderRoutes(app, ordersService(pool));
   registerPaymentRoutes(app, paymentService(pool, systemClock));
+  registerAdminAuthRoutes(app);
   registerMailboxRoutes(app, pool);
 
   app.get('/healthz', async (_req, res) => {

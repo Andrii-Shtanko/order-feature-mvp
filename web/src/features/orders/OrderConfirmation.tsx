@@ -5,10 +5,16 @@ import { formatMoney, STATUS_COLORS } from '../../format';
  * Order confirmation view: renders the 201 checkout snapshot. Every amount
  * on this screen comes from the server snapshot — none is calculated
  * client-side (INV-4). Status pills always carry a text label (DESIGN.md).
+ *
+ * S3: the confirmation is also read-only after a refund — when the payment
+ * is `Refunded` the pill and a note reflect it (REQ-52, INV-11); the
+ * refund request itself lives on the order review screen.
  */
 
 export default function OrderConfirmation({ order }: { order: OrderSnapshotDto }) {
   const statusColor = STATUS_COLORS[order.status] ?? 'bg-surface-raised text-text-secondary';
+  const paymentColor =
+    STATUS_COLORS[order.paymentStatus] ?? 'bg-surface-raised text-text-secondary';
 
   return (
     <section aria-label="Order confirmation" className="space-y-6">
@@ -17,7 +23,15 @@ export default function OrderConfirmation({ order }: { order: OrderSnapshotDto }
         <span className={`rounded-full px-3 py-1 text-xs font-medium ${statusColor}`}>
           {order.status}
         </span>
+        <span className={`rounded-full px-3 py-1 text-xs font-medium ${paymentColor}`}>
+          {order.paymentStatus}
+        </span>
       </div>
+      {order.paymentStatus === 'refunded' && (
+        <p className="text-status-refunded text-sm" data-testid="confirmation-refunded-note">
+          This order has been fully refunded.
+        </p>
+      )}
 
       <div className="border-border-default divide-border-default divide-y rounded-md border">
         {order.lines.map((line) => (

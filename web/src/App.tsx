@@ -1,27 +1,49 @@
 import { useCallback, useEffect, useState } from 'react';
-import { CatalogDto, CheckoutRequestDto, Country, Currency, OrderSnapshotDto } from '@order-mvp/shared';
-import { fetchCatalog, fetchOrder, submitCheckout } from './api';
+import {
+  AdminOrderDetailDto,
+  AdminOrderListItemDto,
+  CatalogDto,
+  CheckoutRequestDto,
+  Country,
+  Currency,
+  OrderSnapshotDto,
+  OrderStatus,
+} from '@order-mvp/shared';
+import {
+  AuthError,
+  confirmAdminRefund,
+  fetchAdminOrder,
+  fetchAdminOrders,
+  fetchCatalog,
+  fetchOrder,
+  submitAdminTransition,
+  submitCheckout,
+} from './api';
 import Catalog from './features/catalog/Catalog';
 import CheckoutForm from './features/checkout/CheckoutForm';
 import OrderReview from './features/orders/OrderReview';
 import Mailbox from './features/mailbox/Mailbox';
+import AdminLogin from './features/admin/AdminLogin';
+import AdminOrders from './features/admin/AdminOrders';
+import AdminOrderDetail from './features/admin/AdminOrderDetail';
 
 /**
  * App shell for the buyer flow: catalog -> checkout -> order review, plus
- * the /mailbox page (S2). Payment, expiry countdown and mailbox are S2
- * scope; admin and refund surfaces belong to S3 and stay absent.
+ * the /mailbox page (S2) and the admin console (S3: login -> list ->
+ * detail -> transitions/refund confirm).
  *
  * Routing is phase-based (no router dependency): 'review' renders the
- * order-review screen, 'mailbox' the mailbox list, anything else the
- * catalog + checkout. The current orderId is restored from sessionStorage
- * on load so a reload lands back on the order review (REQ-46 precursor
- * kept from S1).
+ * order-review screen, 'mailbox' the mailbox list, the admin phases the
+ * admin console, anything else the catalog + checkout. The current orderId
+ * is restored from sessionStorage on load so a reload lands back on the
+ * order review (REQ-46). The admin bearer token is kept in memory only —
+ * a reload returns to the admin login (INV-5).
  */
 
 const DEFAULT_COUNTRY: Country = 'GB';
 const DEFAULT_CURRENCY: Currency = 'GBP';
 
-type Phase = 'catalog' | 'review' | 'mailbox';
+type Phase = 'catalog' | 'review' | 'mailbox' | 'admin-login' | 'admin-orders' | 'admin-order';
 
 export default function App() {
   const [phase, setPhase] = useState<Phase>('catalog');
@@ -29,6 +51,10 @@ export default function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [quantities, setQuantities] = useState<Record<string, number>>({});
   const [order, setOrder] = useState<OrderSnapshotDto | null>(null);
+  const [adminToken, setAdminToken] = useState<string | null>(null);
+  const [adminOrders, setAdminOrders] = useState<AdminOrderListItemDto[] | null>(null);
+  const [adminDetail, setAdminDetail] = useState<AdminOrderDetailDto | null>(null);
+  const [adminError, setAdminError] = useState<string | null>(null);
 
   useEffect(() => {
     // Restore the session order on load: a reload of the review screen
@@ -93,21 +119,127 @@ export default function App() {
     return fresh;
   }, [order]);
 
+  // --- Admin flow handlers (S3) ---------------------------------------------
+
+  const handleAdminLogin = useCallback((token: string) => {
+    setAdminToken(token);
+    setAdminError(null);
+    setAdminOrders(null);
+    setPhase('admin-orders');
+  }, []);
+
+  const loadAdminOrders = useCallback(async (token: string) => {
+    setAdminError(null);
+    try {
+      const data = await fetchAdminOrders(token);
+      setAdminOrders(data.orders);
+    } catch (err) {
+      if (err instanceof AuthError) {
+        // INV-5: back to login — token invalid or expired.
+        setAdminToken(null);
+        setPhase('admin-login');
+        return;
+      }
+      setAdminError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
+    }
+  }, []);
+
+  const openAdminOrder = useCallback(
+    async (orderId: string) => {
+      if (!adminToken) {
+        setPhase('admin-login');
+        return;
+      }
+      setAdminError(null);
+      try {
+        const detail = await fetchAdminOrder(adminToken, orderId);
+        setAdminDetail(detail);
+        setPhase('admin-order');
+      } catch (err) {
+        if (err instanceof AuthError) {
+          setAdminToken(null);
+          setPhase('admin-login');
+          return;
+        }
+        setAdminError(
+          err instanceof Error ? err.message : 'Something went wrong. Please try again.',
+        );
+      }
+    },
+    [adminToken],
+  );
+
+  const handleAdminTransition = useCallback(
+    async (to: OrderStatus) => {
+      if (!adminToken || !adminDetail) return;
+      setAdminError(null);
+      try {
+        const fresh = await submitAdminTransition(adminToken, adminDetail.id, to);
+        setAdminDetail(fresh);
+      } catch (err) {
+        if (err instanceof AuthError) {
+          setAdminToken(null);
+          setPhase('admin-login');
+          return;
+        }
+        setAdminError(
+          err instanceof Error ? err.message : 'Something went wrong. Please try again.',
+        );
+      }
+    },
+    [adminToken, adminDetail],
+  );
+
+  const handleAdminConfirmRefund = useCallback(async () => {
+    if (!adminToken || !adminDetail?.paymentId) return;
+    setAdminError(null);
+    try {
+      await confirmAdminRefund(adminToken, adminDetail.paymentId);
+      const fresh = await fetchAdminOrder(adminToken, adminDetail.id);
+      setAdminDetail(fresh);
+    } catch (err) {
+      if (err instanceof AuthError) {
+        setAdminToken(null);
+        setPhase('admin-login');
+        return;
+      }
+      setAdminError(
+        err instanceof Error ? err.message : 'Something went wrong. Please try again.',
+      );
+    }
+  }, [adminToken, adminDetail]);
+
+  // Load the admin list when entering the list phase (and after login).
+  useEffect(() => {
+    if (phase === 'admin-orders' && adminToken && !adminOrders) {
+      void loadAdminOrders(adminToken);
+    }
+  }, [phase, adminToken, adminOrders, loadAdminOrders]);
+
   const nav = (
     <nav className="mb-8 flex items-center justify-between" aria-label="Main">
+      <div className="flex items-center gap-6">
+        <button
+          type="button"
+          onClick={() => setPhase('catalog')}
+          className="text-text-secondary text-sm hover:underline"
+        >
+          Catalog
+        </button>
+        <button
+          type="button"
+          onClick={() => setPhase('mailbox')}
+          className="text-text-secondary text-sm hover:underline"
+        >
+          Mailbox
+        </button>
+      </div>
       <button
         type="button"
-        onClick={() => setPhase('catalog')}
+        onClick={() => setPhase(adminToken ? 'admin-orders' : 'admin-login')}
         className="text-text-secondary text-sm hover:underline"
       >
-        Catalog
-      </button>
-      <button
-        type="button"
-        onClick={() => setPhase('mailbox')}
-        className="text-text-secondary text-sm hover:underline"
-      >
-        Mailbox
+        Admin
       </button>
     </nav>
   );
@@ -117,6 +249,60 @@ export default function App() {
       <main className="mx-auto max-w-page px-4 py-8 sm:px-6">
         {nav}
         <Mailbox />
+      </main>
+    );
+  }
+
+  if (phase === 'admin-login') {
+    return (
+      <main className="mx-auto max-w-page px-4 py-8 sm:px-6">
+        {nav}
+        <AdminLogin onLogin={handleAdminLogin} />
+      </main>
+    );
+  }
+
+  if (phase === 'admin-orders') {
+    return (
+      <main className="mx-auto max-w-page px-4 py-8 sm:px-6">
+        {nav}
+        {adminError && (
+          <div
+            role="alert"
+            className="rounded-md border border-status-expired bg-status-expired/10 mb-6 px-4 py-3 text-sm text-status-expired"
+          >
+            {adminError}
+          </div>
+        )}
+        {!adminOrders && !adminError && (
+          <div aria-busy="true" className="space-y-3">
+            {[1, 2, 3].map((n) => (
+              <div key={n} className="bg-surface-raised h-12 animate-pulse rounded-md" />
+            ))}
+          </div>
+        )}
+        {adminOrders && <AdminOrders orders={adminOrders} onOpen={openAdminOrder} />}
+      </main>
+    );
+  }
+
+  if (phase === 'admin-order' && adminDetail) {
+    return (
+      <main className="mx-auto max-w-page px-4 py-8 sm:px-6">
+        {nav}
+        {adminError && (
+          <div
+            role="alert"
+            className="rounded-md border border-status-expired bg-status-expired/10 mb-6 px-4 py-3 text-sm text-status-expired"
+          >
+            {adminError}
+          </div>
+        )}
+        <AdminOrderDetail
+          order={adminDetail}
+          onTransition={handleAdminTransition}
+          onConfirmRefund={handleAdminConfirmRefund}
+        />
       </main>
     );
   }
