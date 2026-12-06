@@ -46,4 +46,22 @@ describe('Mailbox', () => {
       'Something went wrong. Please try again.',
     );
   });
+
+  it('scopes the fetch to the session email when one is provided', async () => {
+    mockedFetchMailbox.mockResolvedValue({ messages: [] });
+    render(<Mailbox sessionEmail="alice@example.com" />);
+
+    // The session email goes to the API as the recipient filter — a viewer
+    // sees only their own mail, not the whole demo inbox.
+    await screen.findByTestId('mailbox-empty');
+    expect(mockedFetchMailbox).toHaveBeenCalledWith('alice@example.com');
+  });
+
+  it('fetches the full mailbox when no session email is provided', async () => {
+    mockedFetchMailbox.mockResolvedValue({ messages: [] });
+    render(<Mailbox />);
+
+    await screen.findByTestId('mailbox-empty');
+    expect(mockedFetchMailbox).toHaveBeenCalledWith(undefined);
+  });
 });

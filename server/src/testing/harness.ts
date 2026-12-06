@@ -30,8 +30,11 @@ export interface IntegrationHarness {
   buyerEmail: string;
   /** Checkout body for the harness customer; callers override lines/country. */
   checkoutPayload: (overrides?: Record<string, unknown>) => Record<string, unknown>;
-  /** POST /orders through the real seam; asserts 201. */
-  createPendingOrder: () => Promise<{ id: string; expiresAt: string }>;
+  /** POST /orders through the real seam; asserts 201. An optional email override for multi-buyer cases. */
+  createPendingOrder: (overrides?: Record<string, unknown>) => Promise<{
+    id: string;
+    expiresAt: string;
+  }>;
   /** createPendingOrder + simulated success payment; asserts 200. */
   createPaidOrder: () => Promise<OrderSnapshotDto>;
   /** POST /admin/login with the demo credentials; asserts 200, returns token. */
@@ -92,8 +95,10 @@ export async function createIntegrationHarness(options?: {
     ...overrides,
   });
 
-  const createPendingOrder = async (): Promise<{ id: string; expiresAt: string }> => {
-    const res = await request(createApp()).post('/orders').send(checkoutPayload());
+  const createPendingOrder = async (
+    overrides: Record<string, unknown> = {},
+  ): Promise<{ id: string; expiresAt: string }> => {
+    const res = await request(createApp()).post('/orders').send(checkoutPayload(overrides));
     if (res.status !== 201) {
       throw new Error(`createPendingOrder expected 201, got ${res.status}: ${res.text}`);
     }

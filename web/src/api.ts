@@ -73,9 +73,14 @@ export function payOrder(orderId: string, outcome: PaymentOutcome): Promise<Orde
   }).then((res) => parse<OrderSnapshotDto>(res));
 }
 
-/** Local mailbox read seam (REQ-35); empty mailbox renders an empty list. */
-export function fetchMailbox(): Promise<MailboxDto> {
-  return fetch('/api/mailbox').then((res) => parse<MailboxDto>(res));
+/**
+ * Local mailbox read seam (REQ-35); empty mailbox renders an empty list.
+ * An optional recipient email scopes the list to that buyer's mail — the
+ * demo inbox serves several buyers behind one UI.
+ */
+export function fetchMailbox(email?: string): Promise<MailboxDto> {
+  const qs = email ? `?email=${encodeURIComponent(email)}` : '';
+  return fetch(`/api/mailbox${qs}`).then((res) => parse<MailboxDto>(res));
 }
 
 // --- Admin + refund API (S3) -------------------------------------------------

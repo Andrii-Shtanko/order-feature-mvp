@@ -124,7 +124,7 @@ The epic's technical design — production components, infrastructure, responsib
 
 This is a local demo MVP; its exposure boundaries are deliberate and accepted:
 
-- **`/mailbox` is unauthenticated by design** — `GET /api/mailbox` returns the full local mailbox to any caller. It simulates the demo buyer's own inbox locally; there is no real email delivery and no real recipient data (REQ-35).
+- **`/mailbox` is unauthenticated by design** — there is no real email delivery and no real recipient data (REQ-35). Without parameters `GET /api/mailbox` returns the whole demo inbox; the UI passes the session email as `?email=` so each signed-in buyer sees only their own mail.
 - **Order endpoints are scoped by knowledge of the order UUID** — `GET /orders/:id`, `POST /orders/:id/payments` and `POST /orders/:id/refund-request` enforce the server-side eligibility rules (payment state, expiry deadline, one-refund-per-order), but there is no buyer login: possession of the UUID is the only "session". The UI adds browser-level scoping on top (the refund surface appears only in the sessionStorage session that placed the order), which is a UX boundary, not a security one (REQ-46/47).
 - **Admin tokens are in-memory with a 24h TTL** — `POST /admin/login` issues an opaque bearer token held in the API process's memory only (a restart logs admins out; multi-instance deployments would need a shared store), and a token stops validating 24h after issue (REQ-42, INV-5, B.9).
 

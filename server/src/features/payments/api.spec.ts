@@ -2,6 +2,7 @@ import request from 'supertest';
 import { createApp } from '../../index';
 import { getPool } from '../../db/pool';
 import { createIntegrationHarness, IntegrationHarness } from '../../testing/harness';
+import { notificationService, PostgresMailboxTransport } from '../notifications/service';
 
 /**
  * S2 payment API integration tests (real Postgres, isolated schema).
@@ -23,8 +24,10 @@ describe('S2 payments API', () => {
     await harness.teardown();
   });
 
-  async function createPendingOrder(): Promise<{ id: string; expiresAt: string }> {
-    return harness.createPendingOrder();
+  async function createPendingOrder(
+    overrides: Record<string, unknown> = {},
+  ): Promise<{ id: string; expiresAt: string }> {
+    return harness.createPendingOrder(overrides);
   }
 
   it('pays a pending order before expiry: paid snapshot, reservation consumed, intent queued (REQ-28/33/34/38)', async () => {
@@ -275,5 +278,57 @@ describe('S2 payments API', () => {
       .post(`/orders/${badOutcome.id}/payments`)
       .send({ outcome: 'bogus' });
     expect(res.status).toBe(400);
+  });
+
+  // GET /mailbox recipient scoping: the demo inbox serves several buyers
+  // behind one UI, so a viewer with a session email sees only their own mail.
+  describe('GET /mailbox scoping', () => {
+    it('returns only the requested recipient’s messages when ?email= is passed', async () => {
+      const notifications = notificationService(getPool(), new PostgresMailboxTransport(getPool()));
+
+      // Two buyers pay two different orders. The schema is shared with the
+      // earlier tests in this file, so their queued intents deliver here
+      // too — tick() >= 2, and the assertions below scope by recipient.
+      const aliceOrder = await createPendingOrder({ email: 'alice@example.com' });
+      const brendanOrder = await createPendingOrder({ email: 'brendan@example.com' });
+      for (const order of [aliceOrder, brendanOrder]) {
+        const paid = await request(createApp())
+          .post(`/orders/${order.id}/payments`)
+          .send({ outcome: 'success' });
+        expect(paid.status).toBe(200);
+      }
+      expect(await notifications.tick()).toBeGreaterThanOrEqual(2);
+
+      // Earlier tests in this file also mailed alice — the count is not
+      // fixed, but every returned message must belong to the recipient.
+      const alice = await request(createApp()).get('/mailbox?email=alice@example.com');
+      expect(alice.status).toBe(200);
+      expect(alice.body.messages.length).toBeGreaterThanOrEqual(1);
+      for (const message of alice.body.messages) {
+        expect(message.to).toBe('alice@example.com');
+      }
+
+      const brendan = await request(createApp()).get('/mailbox?email=brendan@example.com');
+      expect(brendan.status).toBe(200);
+      expect(brendan.body.messages).toHaveLength(1);
+      expect(brendan.body.messages[0].to).toBe('brendan@example.com');
+    });
+
+    it('returns the full mailbox when no ?email= is passed (demo seam stays whole)', async () => {
+      const notifications = notificationService(getPool(), new PostgresMailboxTransport(getPool()));
+      const order = await createPendingOrder({ email: 'alice@example.com' });
+      const paid = await request(createApp())
+        .post(`/orders/${order.id}/payments`)
+        .send({ outcome: 'success' });
+      expect(paid.status).toBe(200);
+      expect(await notifications.tick()).toBe(1);
+
+      const all = await request(createApp()).get('/mailbox');
+      expect(all.status).toBe(200);
+      expect(all.body.messages.length).toBeGreaterThanOrEqual(1);
+      expect(all.body.messages.some((m: { to: string }) => m.to === 'alice@example.com')).toBe(
+        true,
+      );
+    });
   });
 });

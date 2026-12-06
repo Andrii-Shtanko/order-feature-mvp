@@ -6,16 +6,18 @@ import { fetchMailbox } from '../../api';
  * Local mailbox page (S2, REQ-35): lists delivered confirmation emails
  * oldest first. An empty mailbox renders "No messages yet." Delivery
  * happens on the worker; a temporary failure simply delays the message
- * (REQ-36) and is never visible as an error here.
+ * (REQ-36) and is never visible as an error here. When the app passes a
+ * session email, the list is scoped to that recipient — one UI serves
+ * several demo buyers, and each sees only their own mail.
  */
 
-export default function Mailbox() {
+export default function Mailbox({ sessionEmail }: { sessionEmail?: string }) {
   const [messages, setMessages] = useState<MailboxMessageDto[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    fetchMailbox()
+    fetchMailbox(sessionEmail)
       .then((data) => {
         if (!cancelled) setMessages(data.messages);
       })
@@ -27,7 +29,7 @@ export default function Mailbox() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [sessionEmail]);
 
   return (
     <section aria-label="Mailbox" className="space-y-6">

@@ -316,7 +316,7 @@ export default function App() {
     return (
       <main className="mx-auto max-w-page px-4 py-8 sm:px-6">
         {nav}
-        <Mailbox />
+        <Mailbox sessionEmail={buyerEmail ?? undefined} />
       </main>
     );
   }
