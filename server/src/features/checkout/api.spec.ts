@@ -35,21 +35,20 @@ describe('S1 API (integration)', () => {
 
   beforeAll(async () => {
     process.env.PG_SEARCH_PATH = schema;
-    adminPool = new Pool({ connectionString: process.env.DATABASE_URL });
+    // The admin pool pins the schema per connection (not via ALTER
+    // DATABASE) so parallel jest workers running other spec files never
+    // interfere with this suite's schema.
+    adminPool = new Pool({
+      connectionString: process.env.DATABASE_URL,
+      options: `-c search_path=${schema}`,
+    });
     await adminPool.query(`CREATE SCHEMA IF NOT EXISTS ${schema}`);
-    // Pin all future connections (both the app pool and this pool) to the
-    // test schema, then recycle this pool so it picks the setting up.
-    const dbName = new URL(process.env.DATABASE_URL!).pathname.replace(/^\//, '');
-    await adminPool.query(`ALTER DATABASE ${dbName} SET search_path TO ${schema}`);
-    await adminPool.end();
-    adminPool = new Pool({ connectionString: process.env.DATABASE_URL });
     await runMigrationsInSchema(adminPool, schema);
     refs = await seed(adminPool);
   });
 
   afterAll(async () => {
     await adminPool.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
-    await adminPool.query(`ALTER DATABASE order_mvp RESET search_path`);
     await adminPool.end();
     delete process.env.PG_SEARCH_PATH;
   });
