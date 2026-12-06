@@ -89,7 +89,7 @@ beforeEach(() => {
 });
 
 describe('App (S1 buyer flow)', () => {
-  it('renders the catalog with both currencies and stock (REQ-01)', async () => {
+  it('renders the catalog with names, stock, and prices (REQ-01)', async () => {
     mockedFetchCatalog.mockResolvedValue(catalog);
     render(<App />);
 
@@ -99,6 +99,21 @@ describe('App (S1 buyer flow)', () => {
     expect(screen.getByTestId('stock-11111111-1111-1111-1111-111111111111')).toHaveTextContent(
       '12 in stock',
     );
+  });
+
+  it('shows the order-currency price first and highlights it in the catalog (REQ-01)', async () => {
+    mockedFetchCatalog.mockResolvedValue(catalog);
+    render(<App />);
+
+    // Default order currency is GBP: the GBP price is the primary figure,
+    // the EUR price is a muted reference (shown, not required, by REQ-01).
+    expect(await screen.findByText('Oak Dining Chair')).toBeInTheDocument();
+    const chair = '11111111-1111-1111-1111-111111111111';
+    const active = screen.getByTestId(`price-active-${chair}`);
+    expect(active).toHaveTextContent('£79.99');
+    const muted = screen.getByTestId(`price-muted-${chair}`);
+    expect(muted).toHaveTextContent('€92.50');
+    expect(active.compareDocumentPosition(muted) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('shows the empty state when no products are available', async () => {

@@ -27,6 +27,8 @@ export interface CheckoutFormProps {
   quantities: Record<string, number>;
   defaultCountry: Country;
   defaultCurrency: Currency;
+  /** Called whenever the buyer changes the currency so the app can react (catalog price highlight). */
+  onCurrencyChange?: (currency: Currency) => void;
   onSubmit: (payload: CheckoutRequestDto) => Promise<void>;
 }
 
@@ -35,6 +37,7 @@ export default function CheckoutForm({
   quantities,
   defaultCountry,
   defaultCurrency,
+  onCurrencyChange,
   onSubmit,
 }: CheckoutFormProps) {
   const [email, setEmail] = useState('');
@@ -159,7 +162,9 @@ export default function CheckoutForm({
             value={currency}
             onChange={(e) => {
               selectsDirtyRef.current = true;
-              setCurrency(e.target.value as Currency);
+              const next = e.target.value as Currency;
+              setCurrency(next);
+              onCurrencyChange?.(next);
             }}
             className="border-border-default w-full rounded-sm border px-3 py-2 text-sm"
           >
@@ -178,19 +183,26 @@ export default function CheckoutForm({
           <p className="text-text-secondary text-sm">No items selected yet.</p>
         ) : (
           <ul className="divide-border-default divide-y">
-            {selected.map((p) => (
-              <li key={p.id} className="flex justify-between gap-3 py-1 text-sm">
-                <span className="min-w-0">
-                  {p.name} × {quantities[p.id]}
-                  <span className="text-text-secondary block text-xs">
-                    {formatMoney(p.prices[currency] ?? 0, currency)} each
+            {selected.map((p) => {
+              const unit = p.prices[currency];
+              return (
+                <li key={p.id} className="flex justify-between gap-3 py-1 text-sm">
+                  <span className="min-w-0">
+                    {p.name} × {quantities[p.id]}
+                    <span className="text-text-secondary block text-xs">
+                      {unit === undefined
+                        ? `Not available in ${currency}`
+                        : `${formatMoney(unit, currency)} each`}
+                    </span>
                   </span>
-                </span>
-                <span className="shrink-0 tabular-nums">
-                  {formatMoney((p.prices[currency] ?? 0) * (quantities[p.id] ?? 0), currency)}
-                </span>
-              </li>
-            ))}
+                  <span className="shrink-0 tabular-nums">
+                    {unit === undefined
+                      ? '—'
+                      : formatMoney(unit * (quantities[p.id] ?? 0), currency)}
+                  </span>
+                </li>
+              );
+            })}
           </ul>
         )}
       </div>

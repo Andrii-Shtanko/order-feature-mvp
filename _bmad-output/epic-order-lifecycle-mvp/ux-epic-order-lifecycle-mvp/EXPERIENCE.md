@@ -21,7 +21,7 @@ Single-page React app (`web/` у монорепо) + admin-зона під ти�
 
 | Surface | Route | Reached from | Purpose | Covers REQ |
 |---|---|---|---|---|
-| Catalog | `/` | App open | Активні продукти: назва, опис, категорія, сток, ціни GBP/EUR | REQ-01 |
+| Catalog | `/` | App open | Активні продукти: назва, опис, категорія, сток, ціна у валюті замовлення (друга валюта — приглушена довідкова) | REQ-01 |
 | Checkout | `/checkout` | Catalog → «Checkout» | Email, країна, валюта, рядки, купон; submit створює order | REQ-02–14 |
 | Order review & payment | `/orders/:id` | Checkout submit | Снапшот замовлення, countdown expiry, simulate pay, refund-запит | REQ-15–26, 28–32, 34 (UI); REQ-04 (prefill джерело) |
 | Local mailbox | `/mailbox` | Header link | Поштова скринька: доставлені confirmation emails | REQ-35–37 (evidence) |

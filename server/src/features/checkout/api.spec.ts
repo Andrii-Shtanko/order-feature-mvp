@@ -38,7 +38,7 @@ describe('S1 API (integration)', () => {
 
   // ---------- REQ-01: catalog ----------
   describe('GET /products (REQ-01)', () => {
-    it('lists active products with names, categories, stock and GBP+EUR prices', async () => {
+    it('lists active products with names, categories, stock and explicit per-currency prices', async () => {
       const res = await request(createApp()).get('/products');
       expect(res.status).toBe(200);
       const products = res.body.products as Array<Record<string, unknown>>;

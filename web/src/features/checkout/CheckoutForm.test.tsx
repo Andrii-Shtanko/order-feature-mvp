@@ -27,6 +27,15 @@ const products: ProductDto[] = [
     allowSellingWhenOutOfStock: false,
     prices: { GBP: 79.99, EUR: 92.5 },
   },
+  {
+    id: '33333333-3333-3333-3333-333333333333',
+    name: 'Studio Lamp (EUR)',
+    description: 'EUR-only product.',
+    category: 'electronics',
+    stock: 8,
+    allowSellingWhenOutOfStock: false,
+    prices: { EUR: 60.0 },
+  },
 ];
 
 const baseProps = {
@@ -97,6 +106,23 @@ describe('CheckoutForm prefill-dirty (B.16)', () => {
     const lineTotal = within(row!).getByText('£159.98');
     expect(lineTotal).not.toHaveTextContent('each');
     expect(within(row!).getByText('£79.99 each')).toBeInTheDocument();
+  });
+
+  it('never renders £0.00 for a product with no price in the selected currency', () => {
+    jest.useRealTimers();
+    render(
+      <CheckoutForm
+        {...baseProps}
+        quantities={{ ...baseProps.quantities, '33333333-3333-3333-3333-333333333333': 1 }}
+      />,
+    );
+
+    // REQ-06: a GBP order cannot contain the EUR-only lamp — the row must
+    // say so instead of silently pricing it at zero.
+    const row = screen.getByText('Studio Lamp (EUR) × 1').closest('li');
+    expect(row).not.toBeNull();
+    expect(row).toHaveTextContent('Not available in GBP');
+    expect(row).not.toHaveTextContent('£0.00');
   });
 
   async function actAdvance(ms: number): Promise<void> {

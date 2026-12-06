@@ -1,15 +1,18 @@
 import { useState } from 'react';
-import type { ProductDto } from '@order-mvp/shared';
+import type { Currency, ProductDto } from '@order-mvp/shared';
 
 /**
  * Catalog screen (REQ-01): active products with names, descriptions,
- * categories, stock, and explicit GBP/EUR prices shown together (DESIGN.md
- * "Do: show both currencies in the catalog").
+ * categories, and stock. Prices render in the order currency (the checkout
+ * panel's selected currency) as the primary figure; the other currency's
+ * price, when an explicit one exists, stays visible but muted for reference.
+ * No conversion, no fallback — a missing price is REQ-06 territory at checkout.
  */
 
 interface Props {
   products: ProductDto[];
   selected: Record<string, number>;
+  currency: Currency;
   onSelect: (productId: string, qty: number) => void;
 }
 
@@ -19,7 +22,7 @@ function stockLabel(product: ProductDto): string {
   return 'Out of stock';
 }
 
-export default function Catalog({ products, selected, onSelect }: Props) {
+export default function Catalog({ products, selected, currency, onSelect }: Props) {
   const [expanded, setExpanded] = useState<string | null>(null);
 
   return (
@@ -49,10 +52,28 @@ export default function Catalog({ products, selected, onSelect }: Props) {
                     </p>
                   </div>
                   <div className="text-right">
-                    {/* Both currencies explicitly (REQ-01) — mono per DESIGN.md. */}
+                    {/* Price in the order currency is primary; the other
+                        currency, when priced, is a muted reference. */}
                     <div className="font-mono text-sm">
-                      {product.prices.GBP !== undefined && <div>£{product.prices.GBP.toFixed(2)}</div>}
-                      {product.prices.EUR !== undefined && <div>€{product.prices.EUR.toFixed(2)}</div>}
+                      {([
+                        currency,
+                        ...(currency === 'GBP' ? (['EUR'] as const) : (['GBP'] as const)),
+                      ]).map((cur) => {
+                        const amount = product.prices[cur];
+                        if (amount === undefined) return null;
+                        const symbol = cur === 'GBP' ? '£' : '€';
+                        const isActive = cur === currency;
+                        return (
+                          <div
+                            key={cur}
+                            data-testid={`price-${isActive ? 'active' : 'muted'}-${product.id}`}
+                            className={isActive ? 'text-text-primary' : 'text-text-secondary text-xs'}
+                          >
+                            {symbol}
+                            {amount.toFixed(2)}
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
                 </div>

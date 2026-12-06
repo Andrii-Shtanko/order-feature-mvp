@@ -79,7 +79,7 @@ mode: step-by-step
 
 ## Requirements
 
-- **REQ-01 — Browse products:** The Order System shall show active product names, descriptions, categories, stock availability, and explicit GBP/EUR prices.
+- **REQ-01 — Browse products:** The Order System shall show active product names, descriptions, categories, stock availability, and explicit GBP/EUR prices. *(Interpretation clarified 2026-12-06: the requirement mandates explicit per-currency prices being available and truthful, not a simultaneous display of both GBP and EUR figures. The UI shows the price in the order's currency (`orderCurrency`) as primary; showing the second currency alongside is optional/reference — a product decision, not a requirement.)*
 - **REQ-02 — Existing customer:** WHEN a buyer submits a checkout email, the Order System shall match it to an existing customer.
 - **REQ-03 — Reject unknown customer:** IF no customer matches the checkout email, THEN the Order System shall return a generic identity error.
 - **REQ-04 — Default country and currency:** WHEN checkout starts, the Order System shall prefill customer delivery country and currency as editable order values.

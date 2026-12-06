@@ -45,7 +45,7 @@ npm run dev:web                # http://localhost:5173 (proxies /api -> :4000)
 
 ## Buyer checkout walkthrough (S1)
 
-1. Open `http://localhost:5173` — the catalog shows active products with names, descriptions, categories, stock, and explicit GBP **and** EUR prices (REQ-01).
+1. Open `http://localhost:5173` — the catalog shows active products with names, descriptions, categories, stock, and the price in the order currency (the other currency's explicit price, when it exists, stays visible as a muted reference) (REQ-01).
 2. Pick quantities, then in the checkout panel enter **`alice@example.com`** (fixture customer). As the email is typed, the UI loads Alice's delivery defaults from `GET /checkout/context?email=` and prefills the editable **GB / GBP** selects (REQ-04) — you can still change either value. Enter coupon code **`ALICE10`** (owned by Alice, 10% off `furniture` lines only). On submit the UI resolves the code to its UUID via `GET /coupons/ALICE10` and sends `couponId` to `POST /orders` (finding #1: the API contract takes a UUID, not a code).
 3. Submit **Place order**. The confirmation renders the server-calculated snapshot: per-line `unit price / discount / VAT / line_total`, server-owned `subtotal`, order discount, VAT, and total — all computed from DB records, never from client input (REQ-15, INV-4). Delivery shows **Free** (REQ-23).
 4. The order is created **pending** with `expiresAt` = creation + 10 minutes (REQ-25, INV-2); in-stock units were reserved atomically and `products.stock` decremented (REQ-09).

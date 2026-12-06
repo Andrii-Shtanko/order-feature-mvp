@@ -2,7 +2,7 @@
 name: "Order Lifecycle MVP — Epic Design Tokens"
 description: "Local visual tokens for the order-lifecycle assessment MVP. Greenfield: no parent ux-system."
 created: "2026-12-05"
-updated: "2026-12-05"
+updated: "2026-12-06"
 status: final
 ---
 
@@ -77,7 +77,7 @@ status: final
 
 ## Dos and Don'ts
 
-- Do: показувати обидві валюти в каталозі (REQ-01), одну — у замовленні.
+- Do: у каталозі ціна у валюті замовлення (`orderCurrency`) — основна; друга валюта, якщо явна ціна є, — приглушена довідкова. REQ-01 не вимагає одночасного показу обох GBP та EUR (уточнення 2026-12-06: клієнт має orderCurrency, тож основна ціна — у валюті замовлення, обидві — за потреби). У замовленні — лише одна валюта.
 - Do: ціни/суми тільки з снапшота (INV-4), форматування — лише символ валюти.
 - Don't: темна тема, кастомні шрифти, градієнти — не в цьому MVP.
 - Don't: кольорове кодування статусів без текстового лейбла.

@@ -52,6 +52,9 @@ export default function App() {
   const [catalog, setCatalog] = useState<CatalogDto | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [quantities, setQuantities] = useState<Record<string, number>>({});
+  // Lifted from CheckoutForm so the catalog can highlight the price in the
+  // currency the buyer is actually ordering in (REQ-01 twin-price fix).
+  const [currency, setCurrency] = useState<Currency>(DEFAULT_CURRENCY);
   const [order, setOrder] = useState<OrderSnapshotDto | null>(null);
   // C.20: the admin bearer token + the AuthError fallback pattern live in
   // the useAdminSession hook; phases stay here in App.
@@ -321,13 +324,19 @@ export default function App() {
 
       {catalog && (
         <div className="grid grid-cols-1 gap-8 lg:grid-cols-[1fr_360px]">
-          <Catalog products={catalog.products} selected={quantities} onSelect={handleSelect} />
+          <Catalog
+            products={catalog.products}
+            selected={quantities}
+            currency={currency}
+            onSelect={handleSelect}
+          />
           <aside>
             <CheckoutForm
               products={catalog.products}
               quantities={quantities}
               defaultCountry={DEFAULT_COUNTRY}
-              defaultCurrency={DEFAULT_CURRENCY}
+              defaultCurrency={currency}
+              onCurrencyChange={setCurrency}
               onSubmit={handleCheckout}
             />
           </aside>
