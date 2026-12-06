@@ -29,6 +29,8 @@ export interface CheckoutFormProps {
   defaultCurrency: Currency;
   /** Called whenever the buyer changes the currency so the app can react (catalog price highlight). */
   onCurrencyChange?: (currency: Currency) => void;
+  /** Session buyer email from the gate — prefilled, read-only when present. */
+  sessionEmail?: string;
   onSubmit: (payload: CheckoutRequestDto) => Promise<void>;
 }
 
@@ -38,9 +40,10 @@ export default function CheckoutForm({
   defaultCountry,
   defaultCurrency,
   onCurrencyChange,
+  sessionEmail,
   onSubmit,
 }: CheckoutFormProps) {
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(sessionEmail ?? '');
   const [country, setCountry] = useState<Country>(defaultCountry);
   const [currency, setCurrency] = useState<Currency>(defaultCurrency);
   const [couponCode, setCouponCode] = useState('');
@@ -124,6 +127,7 @@ export default function CheckoutForm({
           type="email"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
+          readOnly={sessionEmail !== undefined}
           className="border-border-default focus:border-accent w-full rounded-sm border px-3 py-2 text-sm focus:outline-none"
           placeholder="you@example.com"
           required

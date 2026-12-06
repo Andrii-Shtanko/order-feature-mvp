@@ -28,6 +28,7 @@ import AdminOrders from './features/admin/AdminOrders';
 import AdminOrderDetail from './features/admin/AdminOrderDetail';
 import { useAdminSession } from './features/admin/useAdminSession';
 import ErrorBanner from './components/ErrorBanner';
+import EmailGate from './components/EmailGate';
 
 /**
  * App shell for the buyer flow: catalog -> checkout -> order review, plus
@@ -62,6 +63,33 @@ export default function App() {
   const [adminOrders, setAdminOrders] = useState<AdminOrderListItemDto[] | null>(null);
   const [adminDetail, setAdminDetail] = useState<AdminOrderDetailDto | null>(null);
   const [adminError, setAdminError] = useState<string | null>(null);
+  // Email gate: the session buyer email. Null = gate not passed yet — the
+  // catalog (and admin/mailbox nav) stay unreachable until an email is
+  // submitted. Restored from sessionStorage so a reload keeps the session.
+  const [buyerEmail, setBuyerEmail] = useState<string | null>(null);
+
+  const handleGateSubmit = useCallback((email: string) => {
+    setBuyerEmail(email);
+    try {
+      sessionStorage.setItem('buyerEmail', email);
+    } catch {
+      /* storage unavailable — gate state stays in memory */
+    }
+  }, []);
+
+  useEffect(() => {
+    // Restore the session buyer email on load: a reload lands back in the
+    // catalog, same contract as the orderId restore below.
+    let storedEmail: string | null = null;
+    try {
+      storedEmail = sessionStorage.getItem('buyerEmail');
+    } catch {
+      /* storage unavailable — the gate asks again */
+    }
+    if (storedEmail) {
+      setBuyerEmail(storedEmail);
+    }
+  }, []);
 
   useEffect(() => {
     // Restore the session order on load: a reload of the review screen
@@ -240,21 +268,25 @@ export default function App() {
         >
           Catalog
         </button>
+        {buyerEmail !== null && (
+          <button
+            type="button"
+            onClick={() => setPhase('mailbox')}
+            className="text-text-secondary text-sm hover:underline"
+          >
+            Mailbox
+          </button>
+        )}
+      </div>
+      {buyerEmail !== null && (
         <button
           type="button"
-          onClick={() => setPhase('mailbox')}
+          onClick={() => setPhase(adminToken ? 'admin-orders' : 'admin-login')}
           className="text-text-secondary text-sm hover:underline"
         >
-          Mailbox
+          Admin
         </button>
-      </div>
-      <button
-        type="button"
-        onClick={() => setPhase(adminToken ? 'admin-orders' : 'admin-login')}
-        className="text-text-secondary text-sm hover:underline"
-      >
-        Admin
-      </button>
+      )}
     </nav>
   );
 
@@ -317,6 +349,16 @@ export default function App() {
     );
   }
 
+  // Email gate: no session email yet — the catalog is unreachable. Placed
+  // after the review/admin returns so a restored order review still renders.
+  if (buyerEmail === null) {
+    return (
+      <main className="mx-auto max-w-page px-4 py-8 sm:px-6">
+        <EmailGate onSubmit={handleGateSubmit} />
+      </main>
+    );
+  }
+
   return (
     <main className="mx-auto max-w-page px-4 py-8 sm:px-6">
       {nav}
@@ -347,6 +389,7 @@ export default function App() {
               defaultCountry={DEFAULT_COUNTRY}
               defaultCurrency={currency}
               onCurrencyChange={setCurrency}
+              sessionEmail={buyerEmail ?? undefined}
               onSubmit={handleCheckout}
             />
           </aside>

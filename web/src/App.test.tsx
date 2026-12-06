@@ -89,11 +89,62 @@ beforeEach(() => {
 });
 
 describe('App (S1 buyer flow)', () => {
-  it('renders the catalog with names, stock, and prices (REQ-01)', async () => {
+  it('shows the email gate instead of the catalog when no session email is stored', async () => {
+    mockedFetchCatalog.mockResolvedValue(catalog);
+    render(<App />);
+
+    expect(await screen.findByLabelText('Email')).toBeInTheDocument();
+    expect(screen.queryByText('Oak Dining Chair')).not.toBeInTheDocument();
+  });
+
+  it('lets a submitted email through to the catalog and prefills checkout read-only', async () => {
+    mockedFetchCatalog.mockResolvedValue(catalog);
+    const user = userEvent.setup();
+    render(<App />);
+
+    await screen.findByLabelText('Email');
+    await user.type(screen.getByLabelText('Email'), 'alice@example.com');
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+
+    expect(await screen.findByText('Oak Dining Chair')).toBeInTheDocument();
+    expect(sessionStorage.getItem('buyerEmail')).toBe('alice@example.com');
+    expect(screen.getByLabelText('Email')).toHaveValue('alice@example.com');
+    expect(screen.getByLabelText('Email')).toHaveAttribute('readonly');
+  });
+
+  it('hides Mailbox and Admin nav links until the gate is passed', async () => {
+    mockedFetchCatalog.mockResolvedValue(catalog);
+    render(<App />);
+
+    expect(await screen.findByLabelText('Email')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Mailbox' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Admin' })).not.toBeInTheDocument();
+  });
+
+  it('restores the session email from sessionStorage on reload', async () => {
+    sessionStorage.setItem('buyerEmail', 'alice@example.com');
     mockedFetchCatalog.mockResolvedValue(catalog);
     render(<App />);
 
     expect(await screen.findByText('Oak Dining Chair')).toBeInTheDocument();
+    expect(screen.getByLabelText('Email')).toHaveValue('alice@example.com');
+  });
+
+  // Existing-flow helper: every pre-gate test must pass the email gate
+  // before it can see the catalog.
+  async function passEmailGate(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+    await screen.findByLabelText('Email');
+    await user.type(screen.getByLabelText('Email'), 'alice@example.com');
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await screen.findByText('Oak Dining Chair');
+  }
+
+  it('renders the catalog with names, stock, and prices (REQ-01)', async () => {
+    mockedFetchCatalog.mockResolvedValue(catalog);
+    const user = userEvent.setup();
+    render(<App />);
+    await passEmailGate(user);
+
     expect(screen.getByText('£79.99')).toBeInTheDocument();
     expect(screen.getByText('€92.50')).toBeInTheDocument();
     expect(screen.getByTestId('stock-11111111-1111-1111-1111-111111111111')).toHaveTextContent(
@@ -103,11 +154,12 @@ describe('App (S1 buyer flow)', () => {
 
   it('shows the order-currency price first and highlights it in the catalog (REQ-01)', async () => {
     mockedFetchCatalog.mockResolvedValue(catalog);
+    const user = userEvent.setup();
     render(<App />);
+    await passEmailGate(user);
 
     // Default order currency is GBP: the GBP price is the primary figure,
     // the EUR price is a muted reference (shown, not required, by REQ-01).
-    expect(await screen.findByText('Oak Dining Chair')).toBeInTheDocument();
     const chair = '11111111-1111-1111-1111-111111111111';
     const active = screen.getByTestId(`price-active-${chair}`);
     expect(active).toHaveTextContent('£79.99');
@@ -118,13 +170,19 @@ describe('App (S1 buyer flow)', () => {
 
   it('shows the empty state when no products are available', async () => {
     mockedFetchCatalog.mockResolvedValue({ products: [] });
+    const user = userEvent.setup();
     render(<App />);
+    await user.type(screen.getByLabelText('Email'), 'alice@example.com');
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
     expect(await screen.findByText('No products available.')).toBeInTheDocument();
   });
 
   it('shows a generic error banner when the catalog fails to load', async () => {
     mockedFetchCatalog.mockRejectedValue(new Error('Something went wrong. Please try again.'));
+    const user = userEvent.setup();
     render(<App />);
+    await user.type(screen.getByLabelText('Email'), 'alice@example.com');
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Something went wrong. Please try again.',
     );
@@ -138,10 +196,9 @@ describe('App (S1 buyer flow)', () => {
     mockedFetchOrder.mockResolvedValue(snapshot);
     render(<App />);
 
-    await screen.findByText('Oak Dining Chair');
-
     const user = userEvent.setup();
-    await user.type(screen.getByLabelText('Email'), 'alice@example.com');
+    await passEmailGate(user);
+
     const increase = screen.getByRole('button', { name: 'Increase quantity of Oak Dining Chair' });
     await user.click(increase);
     await user.click(increase);
@@ -173,10 +230,9 @@ describe('App (S1 buyer flow)', () => {
     mockedResolveCouponCode.mockResolvedValue({ id: 'coupon-uuid-1234' });
     render(<App />);
 
-    await screen.findByText('Oak Dining Chair');
-
     const user = userEvent.setup();
-    await user.type(screen.getByLabelText('Email'), 'alice@example.com');
+    await passEmailGate(user);
+
     await user.click(screen.getByRole('button', { name: 'Increase quantity of Oak Dining Chair' }));
     await user.type(screen.getByLabelText('Coupon (optional)'), 'ALICE10');
     await user.click(screen.getByRole('button', { name: 'Place order' }));
@@ -198,10 +254,9 @@ describe('App (S1 buyer flow)', () => {
     );
     render(<App />);
 
-    await screen.findByText('Oak Dining Chair');
-
     const user = userEvent.setup();
-    await user.type(screen.getByLabelText('Email'), 'alice@example.com');
+    await passEmailGate(user);
+
     await user.click(screen.getByRole('button', { name: 'Increase quantity of Oak Dining Chair' }));
     await user.type(screen.getByLabelText('Coupon (optional)'), 'BOGUS');
     await user.click(screen.getByRole('button', { name: 'Place order' }));
@@ -220,13 +275,11 @@ describe('App (S1 buyer flow)', () => {
     mockedFetchCheckoutContext.mockResolvedValue({ country: 'IE', currency: 'EUR' });
     render(<App />);
 
-    await screen.findByText('Oak Dining Chair');
-
     const user = userEvent.setup();
-    await user.type(screen.getByLabelText('Email'), 'brendan@example.com');
+    await passEmailGate(user);
 
     await waitFor(() => {
-      expect(mockedFetchCheckoutContext).toHaveBeenCalledWith('brendan@example.com');
+      expect(mockedFetchCheckoutContext).toHaveBeenCalledWith('alice@example.com');
     });
     // The selects are prefilled with the customer defaults but stay editable.
     await waitFor(() => {
@@ -243,9 +296,9 @@ describe('App (S1 buyer flow)', () => {
     );
     render(<App />);
 
-    await screen.findByText('Oak Dining Chair');
     const user = userEvent.setup();
-    await user.type(screen.getByLabelText('Email'), 'ghost@example.com');
+    await passEmailGate(user);
+
     await user.click(screen.getByRole('button', { name: 'Increase quantity of Oak Dining Chair' }));
     await user.click(screen.getByRole('button', { name: 'Place order' }));
 
