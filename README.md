@@ -23,6 +23,8 @@ Versions are pinned in the workspace `package.json` files (S1 scaffolding decisi
 
 ## Run locally
 
+Setup — safe to run as one block (each command finishes):
+
 ```bash
 # 1. Start Postgres
 docker compose up -d postgres
@@ -32,14 +34,24 @@ npm install
 
 # 3. Apply the schema migration
 npm run migrate -w server
+```
 
-# 4. Start the API (seeds fixture data idempotently at startup)
+Then start each long-running process in its **own terminal** (or run button
+click) — they never exit, so bundling them into one block runs them on top
+of each other and the second server instance dies with `EADDRINUSE`:
+
+```bash
+# Terminal 1 — the API (seeds fixture data idempotently at startup)
 npm run dev -w server          # http://localhost:4000, /healthz returns 200
+```
 
-# 5. Start the worker (expiry + confirmation-email delivery ticks)
+```bash
+# Terminal 2 — the worker (expiry + confirmation-email delivery ticks)
 npm run dev:worker -w server   # polls Postgres every WORKER_POLL_INTERVAL_MS (default 5s)
+```
 
-# 6. Start the buyer UI (in another terminal)
+```bash
+# Terminal 3 — the buyer UI
 npm run dev:web                # http://localhost:5173 (proxies /api -> :4000)
 ```
 
