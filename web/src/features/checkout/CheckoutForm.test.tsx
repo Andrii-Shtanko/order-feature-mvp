@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import CheckoutForm from './CheckoutForm';
-import { fetchCheckoutContext } from '../../api';
+import { fetchCheckoutContext, resolveCouponCode } from '../../api';
 import { CheckoutRequestDto, Country, Currency, ProductDto } from '@order-mvp/shared';
 
 /**
@@ -15,6 +15,9 @@ jest.mock('../../api');
 
 const mockedFetchCheckoutContext = fetchCheckoutContext as jest.MockedFunction<
   typeof fetchCheckoutContext
+>;
+const mockedResolveCouponCode = resolveCouponCode as jest.MockedFunction<
+  typeof resolveCouponCode
 >;
 
 const products: ProductDto[] = [
@@ -123,6 +126,41 @@ describe('CheckoutForm prefill-dirty (B.16)', () => {
     expect(row).not.toBeNull();
     expect(row).toHaveTextContent('Not available in GBP');
     expect(row).not.toHaveTextContent('£0.00');
+  });
+
+  it('uses the session email prefilled and read-only when provided', async () => {
+    jest.useRealTimers();
+    const onSubmit = jest.fn<Promise<void>, [CheckoutRequestDto]>().mockResolvedValue(undefined);
+    mockedFetchCheckoutContext.mockResolvedValue({ country: 'GB', currency: 'GBP' });
+    mockedResolveCouponCode.mockResolvedValue({ id: 'coupon-uuid-1' });
+    render(
+      <CheckoutForm
+        {...baseProps}
+        quantities={{ ...baseProps.quantities, '11111111-1111-1111-1111-111111111111': 2 }}
+        sessionEmail="alice@example.com"
+        onSubmit={onSubmit}
+      />,
+    );
+
+    const emailInput = screen.getByLabelText('Email');
+    expect(emailInput).toHaveValue('alice@example.com');
+    expect(emailInput).toHaveAttribute('readonly');
+
+    await userEvent.setup().type(screen.getByLabelText('Coupon (optional)'), 'ALICE10');
+    await userEvent.click(screen.getByRole('button', { name: 'Place order' }));
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledWith(
+        expect.objectContaining({ email: 'alice@example.com' }),
+      );
+    });
+  });
+
+  it('keeps the email editable when no session email is provided', () => {
+    jest.useRealTimers();
+    render(<CheckoutForm {...baseProps} />);
+
+    expect(screen.getByLabelText('Email')).not.toHaveAttribute('readonly');
   });
 
   async function actAdvance(ms: number): Promise<void> {
