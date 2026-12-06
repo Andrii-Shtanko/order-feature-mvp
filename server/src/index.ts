@@ -9,6 +9,10 @@ import { checkoutService } from './features/checkout/service';
 import { registerCheckoutRoutes } from './features/checkout/routes';
 import { ordersService } from './features/orders/service';
 import { registerOrderRoutes } from './features/orders/routes';
+import { paymentService } from './features/payments/service';
+import { registerPaymentRoutes } from './features/payments/routes';
+import { registerMailboxRoutes } from './features/mailbox/routes';
+import { systemClock } from './time/clock';
 
 /**
  * API application factory. Separated from the listening entrypoint so tests
@@ -21,8 +25,15 @@ export function createApp(): Express {
   const pool = getPool();
 
   registerCatalogRoutes(app, catalogService(pool));
-  registerCheckoutRoutes(app, checkoutService(pool, loadConfig().orderExpiryMinutes));
+  // The clock is threaded through checkout too (AD-2): expires_at comes
+  // from the injected clock, never `new Date()` at the call site.
+  registerCheckoutRoutes(
+    app,
+    checkoutService(pool, loadConfig().orderExpiryMinutes, systemClock),
+  );
   registerOrderRoutes(app, ordersService(pool));
+  registerPaymentRoutes(app, paymentService(pool, systemClock));
+  registerMailboxRoutes(app, pool);
 
   app.get('/healthz', async (_req, res) => {
     try {

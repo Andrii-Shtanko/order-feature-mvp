@@ -19,6 +19,8 @@ interface OrderDbRow {
   coupon_code: string | null;
   created_at: Date;
   expires_at: Date;
+  /** The order's successful payment status ('paid'/'refunded'), or null. */
+  payment_status: string | null;
 }
 
 interface LineDbRow {
@@ -40,10 +42,13 @@ export class OrdersService {
   async getOrder(orderId: string): Promise<OrderSnapshotDto> {
     const orderResult = await this.pool.query<OrderDbRow>(
       `SELECT o.id, o.customer_id, c.email, o.country, o.currency, o.status,
-              o.coupon_id, cp.code AS coupon_code, o.created_at, o.expires_at
+              o.coupon_id, cp.code AS coupon_code, o.created_at, o.expires_at,
+              p.status AS payment_status
        FROM orders o
        JOIN customers c ON c.id = o.customer_id
        LEFT JOIN coupons cp ON cp.id = o.coupon_id
+       LEFT JOIN payments p
+         ON p.order_id = o.id AND p.status IN ('paid', 'refunded')
        WHERE o.id = $1`,
       [orderId],
     );
@@ -83,7 +88,9 @@ export class OrdersService {
       country: order.country as OrderSnapshotDto['country'],
       currency: order.currency as OrderSnapshotDto['currency'],
       status: order.status as OrderSnapshotDto['status'],
-      paymentStatus: 'pending',
+      // Derived from the payments table: the successful (paid/refunded) row
+      // when one exists, 'pending' otherwise (S2 review finding #1).
+      paymentStatus: (order.payment_status ?? 'pending') as OrderSnapshotDto['paymentStatus'],
       couponId: order.coupon_id,
       couponCode: order.coupon_code,
       lines,

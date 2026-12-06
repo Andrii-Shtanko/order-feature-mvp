@@ -55,11 +55,48 @@ as the email is typed.
 - `200` — `CatalogDto` (active products with names, descriptions, categories, stock, explicit GBP and EUR prices: REQ-01).
 - `500` — generic internal error.
 
+## POST /orders/:id/payments — Simulated payment (S2 owns)
+
+Request (`PaymentRequestDto` — Payment Simulator, no real gateway):
+
+```json
+{ "outcome": "success" }
+```
+
+- `200` — `OrderSnapshotDto` with `paymentStatus: 'paid'`, `status: 'paid'`;
+  the reservation is committed and the notification intent is persisted in
+  the same transaction (OQ-2, INV-1). The confirmation returns immediately —
+  it never waits for email work (REQ-34, INV-7).
+- `200` on an idempotent repeat of the same success — the existing success is
+  returned and no second payment row is recorded (REQ-32, INV-1, partial
+  unique index `(order_id) WHERE status IN ('paid','refunded')`).
+- `422` — `{ "outcome": "failure" }` before expiry: "Payment failed. You can
+  try again until the order expires." Order stays `pending`; retry allowed
+  until the deadline (REQ-30/31).
+- `409` — payment recorded at or after `expires_at`, or on an order already
+  `expired` (even if the worker has not ticked yet): deadline is data, so the
+  rejection does not depend on worker state (REQ-29, INV-3). No payment row.
+- `404` — unknown order id (same generic shape as `GET /orders/:id`).
+
+## GET /mailbox — Local mailbox (S2 owns, REQ-35)
+
+- `200` — `MailboxDto` `{ messages: MailboxMessageDto[] }`, newest last:
+  `id`, `to`, `body`, `deliveredAt` (ISO-8601). Empty mailbox → empty list
+  (UI renders "No messages yet.").
+- Delivery is worker-driven (AD-1): the worker claims `queued` intents
+  (`FOR UPDATE SKIP LOCKED`), delivers via the `MailboxTransport` seam, and
+  inserts with `ON CONFLICT (intent_id) DO NOTHING` so a retry after a
+  temporary failure never duplicates a message (REQ-36, OQ-3). Email failure
+  never touches payment or order state (REQ-37, INV-6).
+
 ## Status enums (shared, frozen for S1–S3)
 
 - `OrderStatus`: `pending | paid | processing | completed | expired`
 - `PaymentStatus`: `pending | paid | refunded`
+- `PaymentOutcome` (S2 request field): `success | failure`
 
-S2 introduces `payments`, expiry, and notification-intent tables; S1 creates
-only the pending order state they will consume. No payment, expiry,
-notification, admin, or refund logic exists in S1 (plan "Never" boundary).
+S2 introduces the `payments`, `notification_intents`, `mailbox_messages`,
+`order_status_history` tables and the `stock_reservations.released_at`
+column (migration 0002); S1 creates only the pending order state they
+consume. No admin or refund logic exists in S1/S2 (S3 scope, plan "Never"
+boundary).

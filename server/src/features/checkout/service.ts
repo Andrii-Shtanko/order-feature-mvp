@@ -2,6 +2,7 @@ import { Pool, PoolClient } from 'pg';
 import { Country, COUNTRIES, Currency, CURRENCIES, OrderSnapshotDto } from '@order-mvp/shared';
 import { withTransaction } from '../../db/pool';
 import { notFound, unprocessable } from '../../http/errors';
+import { Clock, systemClock } from '../../time/clock';
 import { expiryFrom, priceOrder, PricingCouponInput, PricingLineInput } from './pricing';
 import { ValidatedCheckout } from './validate';
 
@@ -39,6 +40,7 @@ export class CheckoutService {
   constructor(
     private readonly pool: Pool,
     private readonly expiryMinutes: number = 10,
+    private readonly clock: Clock = systemClock,
   ) {}
 
   async checkout(payload: ValidatedCheckout): Promise<OrderSnapshotDto> {
@@ -185,7 +187,9 @@ export class CheckoutService {
     }
 
     // --- Persist order + snapshot + reserve stock (one transaction) ---
-    const now = new Date();
+    // AD-2: the creation instant and the expiry deadline both come from the
+    // injected clock — never `new Date()` at the call site.
+    const now = this.clock.now();
     const expiresAt = expiryFrom(now, this.expiryMinutes);
 
     const orderResult = await client.query<{ id: string }>(
@@ -300,6 +304,10 @@ export class CheckoutService {
   }
 }
 
-export function checkoutService(pool: Pool, expiryMinutes: number = 10): CheckoutService {
-  return new CheckoutService(pool, expiryMinutes);
+export function checkoutService(
+  pool: Pool,
+  expiryMinutes: number = 10,
+  clock: Clock = systemClock,
+): CheckoutService {
+  return new CheckoutService(pool, expiryMinutes, clock);
 }

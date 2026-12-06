@@ -1,0 +1,210 @@
+import { act, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import OrderReview, { formatCountdown } from './OrderReview';
+import { fetchOrder, payOrder } from '../../api';
+import { OrderSnapshotDto } from '@order-mvp/shared';
+
+/**
+ * Unit tests for the S2 order-review keyframes (EXPERIENCE.md K0–K2c):
+ * countdown chip from the server snapshot, pay success (K2a, server-owned
+ * totals), simulated failure retry copy (K2b, REQ-30/31), and the expired
+ * explanation with hidden pay controls (K2c, REQ-29).
+ */
+
+jest.mock('../../api');
+
+const mockedPayOrder = payOrder as jest.MockedFunction<typeof payOrder>;
+const mockedFetchOrder = fetchOrder as jest.MockedFunction<typeof fetchOrder>;
+
+const pendingSnapshot: OrderSnapshotDto = {
+  id: '99999999-9999-9999-9999-999999999999',
+  customerId: 'c',
+  email: 'alice@example.com',
+  country: 'GB',
+  currency: 'GBP',
+  status: 'pending',
+  paymentStatus: 'pending',
+  couponId: null,
+  couponCode: null,
+  lines: [
+    {
+      productId: '11111111-1111-1111-1111-111111111111',
+      name: 'Oak Dining Chair',
+      category: 'furniture',
+      qty: 2,
+      qtyInStock: 2,
+      backorderedQty: 0,
+      currency: 'GBP',
+      unitPrice: 79.99,
+      discount: 0,
+      vat: 32,
+      lineTotal: 191.98,
+    },
+  ],
+  subtotal: 159.98,
+  discountTotal: 0,
+  vatTotal: 32,
+  total: 191.98,
+  delivery: 0,
+  createdAt: new Date(Date.now()).toISOString(),
+  expiresAt: new Date(Date.now() + 9 * 60_000).toISOString(),
+};
+
+beforeEach(() => {
+  mockedPayOrder.mockReset();
+  mockedFetchOrder.mockReset();
+});
+
+describe('formatCountdown', () => {
+  it('formats m:ss with zero padding', () => {
+    expect(formatCountdown(9 * 60_000 + 5_000)).toBe('9:05');
+    expect(formatCountdown(0)).toBe('0:00');
+    expect(formatCountdown(-1000)).toBe('0:00');
+  });
+});
+
+describe('OrderReview', () => {
+  it('renders the countdown chip and pay controls while pending (K0)', async () => {
+    render(<OrderReview order={pendingSnapshot} refetch={jest.fn()} />);
+    expect(screen.getByTestId('countdown')).toHaveTextContent(/^[0-9]+:[0-9]{2}$/);
+    expect(screen.getByTestId('pay-success')).toBeInTheDocument();
+    expect(screen.getByTestId('pay-failure')).toBeInTheDocument();
+    expect(screen.getByTestId('order-total')).toHaveTextContent('£191.98');
+  });
+
+  it('shows the paid snapshot after a successful payment (K2a, INV-7)', async () => {
+    const paid: OrderSnapshotDto = {
+      ...pendingSnapshot,
+      status: 'paid',
+      paymentStatus: 'paid',
+    };
+    mockedPayOrder.mockResolvedValue(paid);
+    render(<OrderReview order={pendingSnapshot} refetch={jest.fn()} />);
+
+    const user = userEvent.setup();
+    await user.click(screen.getByTestId('pay-success'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('confirmation-note')).toBeInTheDocument();
+    });
+    expect(mockedPayOrder).toHaveBeenCalledWith(pendingSnapshot.id, 'success');
+    expect(screen.queryByTestId('pay-success')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('countdown')).not.toBeInTheDocument();
+  });
+
+  it('shows the server retry copy on simulated failure and keeps pay controls (K2b, REQ-30/31)', async () => {
+    mockedPayOrder.mockRejectedValue(
+      new Error('Payment failed. You can try again until the order expires.'),
+    );
+    render(<OrderReview order={pendingSnapshot} refetch={jest.fn()} />);
+
+    const user = userEvent.setup();
+    await user.click(screen.getByTestId('pay-failure'));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Payment failed. You can try again until the order expires.',
+    );
+    expect(screen.getByTestId('pay-success')).toBeInTheDocument();
+  });
+
+  it('hides pay controls and shows the expired explanation when expired (K2c, REQ-29)', async () => {
+    const expired: OrderSnapshotDto = {
+      ...pendingSnapshot,
+      status: 'expired',
+      paymentStatus: 'pending',
+      expiresAt: new Date(Date.now() - 1000).toISOString(),
+    };
+    render(<OrderReview order={expired} refetch={jest.fn()} />);
+
+    expect(await screen.findByTestId('expired-explanation')).toBeInTheDocument();
+    expect(screen.queryByTestId('pay-success')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('pay-failure')).not.toBeInTheDocument();
+    expect(screen.getByText('expired')).toBeInTheDocument();
+  });
+
+  it('paces the retry ~2s after a failed refetch and converges on the fresh snapshot (review #4, pass 2)', async () => {
+    jest.useFakeTimers();
+    const expired: OrderSnapshotDto = {
+      ...pendingSnapshot,
+      status: 'pending',
+      paymentStatus: 'pending',
+      expiresAt: new Date(Date.now() - 60_000).toISOString(),
+    };
+    const fresh: OrderSnapshotDto = {
+      ...expired,
+      status: 'expired',
+    };
+    const refetch = jest
+      .fn<Promise<OrderSnapshotDto>, []>()
+      .mockRejectedValueOnce(new Error('network blip'))
+      .mockResolvedValueOnce(fresh);
+
+    render(<OrderReview order={expired} refetch={refetch} />);
+
+    // First refetch fires immediately, fails, and NO retry is scheduled at
+    // network speed: after 1s (less than the 2s pacing delay) there is
+    // still exactly one call.
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(refetch).toHaveBeenCalledTimes(1);
+    act(() => {
+      jest.advanceTimersByTime(1000);
+    });
+    expect(refetch).toHaveBeenCalledTimes(1);
+
+    // Crossing the 2s pacing boundary schedules exactly one additional
+    // call — not a tight loop.
+    await act(async () => {
+      await jest.advanceTimersByTime(1000);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(refetch).toHaveBeenCalledTimes(2);
+
+    // The retry succeeds and the screen converges on the fresh snapshot.
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByText('expired')).toBeInTheDocument();
+    expect(screen.queryByTestId('pay-success')).not.toBeInTheDocument();
+    jest.useRealTimers();
+  });
+
+  it('paces a still-pending refetch result instead of polling at network speed (pass 2)', async () => {
+    jest.useFakeTimers();
+    const expired: OrderSnapshotDto = {
+      ...pendingSnapshot,
+      status: 'pending',
+      paymentStatus: 'pending',
+      expiresAt: new Date(Date.now() - 60_000).toISOString(),
+    };
+    const stillPending: OrderSnapshotDto = { ...expired };
+    const refetch = jest.fn<Promise<OrderSnapshotDto>, []>().mockResolvedValue(stillPending);
+
+    render(<OrderReview order={expired} refetch={refetch} />);
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(refetch).toHaveBeenCalledTimes(1);
+
+    // The worker has not flipped the order yet: the next poll waits the
+    // pacing delay rather than firing in a tight loop.
+    act(() => {
+      jest.advanceTimersByTime(1000);
+    });
+    expect(refetch).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await jest.advanceTimersByTime(1000);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(refetch).toHaveBeenCalledTimes(2);
+    jest.useRealTimers();
+  });
+});

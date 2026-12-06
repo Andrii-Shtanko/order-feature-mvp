@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App from './App';
-import { fetchCatalog, fetchCheckoutContext, resolveCouponCode, submitCheckout } from './api';
+import { fetchCatalog, fetchCheckoutContext, fetchOrder, resolveCouponCode, submitCheckout } from './api';
 import { CatalogDto, OrderSnapshotDto } from '@order-mvp/shared';
 
 /**
@@ -19,6 +19,7 @@ const mockedResolveCouponCode = resolveCouponCode as jest.MockedFunction<typeof 
 const mockedFetchCheckoutContext = fetchCheckoutContext as jest.MockedFunction<
   typeof fetchCheckoutContext
 >;
+const mockedFetchOrder = fetchOrder as jest.MockedFunction<typeof fetchOrder>;
 
 const catalog: CatalogDto = {
   products: [
@@ -82,6 +83,7 @@ beforeEach(() => {
   mockedSubmitCheckout.mockReset();
   mockedResolveCouponCode.mockReset();
   mockedFetchCheckoutContext.mockReset();
+  mockedFetchOrder.mockReset();
   sessionStorage.clear();
 });
 
@@ -115,6 +117,9 @@ describe('App (S1 buyer flow)', () => {
   it('submits checkout and renders the server snapshot confirmation (INV-4, REQ-46)', async () => {
     mockedFetchCatalog.mockResolvedValue(catalog);
     mockedSubmitCheckout.mockResolvedValue(snapshot);
+    // The review screen refetches the snapshot when its fixture deadline is
+    // already in the past; give it a fresh snapshot to land on.
+    mockedFetchOrder.mockResolvedValue(snapshot);
     render(<App />);
 
     await screen.findByText('Oak Dining Chair');
@@ -127,7 +132,7 @@ describe('App (S1 buyer flow)', () => {
     await user.click(screen.getByRole('button', { name: 'Place order' }));
 
     await waitFor(() => {
-      expect(screen.getByText('Order confirmed')).toBeInTheDocument();
+      expect(screen.getByText('Order review')).toBeInTheDocument();
     });
     // Totals shown come verbatim from the snapshot (INV-4), including the
     // server-owned subtotal (finding #9).
@@ -148,6 +153,7 @@ describe('App (S1 buyer flow)', () => {
   it('resolves a coupon code to a UUID before submitting (finding #1)', async () => {
     mockedFetchCatalog.mockResolvedValue(catalog);
     mockedSubmitCheckout.mockResolvedValue(snapshot);
+    mockedFetchOrder.mockResolvedValue(snapshot);
     mockedResolveCouponCode.mockResolvedValue({ id: 'coupon-uuid-1234' });
     render(<App />);
 
@@ -160,7 +166,7 @@ describe('App (S1 buyer flow)', () => {
     await user.click(screen.getByRole('button', { name: 'Place order' }));
 
     await waitFor(() => {
-      expect(screen.getByText('Order confirmed')).toBeInTheDocument();
+      expect(screen.getByText('Order review')).toBeInTheDocument();
     });
     expect(mockedResolveCouponCode).toHaveBeenCalledWith('ALICE10');
     expect(mockedSubmitCheckout).toHaveBeenCalledWith(
@@ -189,7 +195,7 @@ describe('App (S1 buyer flow)', () => {
     );
     // Checkout never submitted — resolution failed first.
     expect(mockedSubmitCheckout).not.toHaveBeenCalled();
-    expect(screen.queryByText('Order confirmed')).not.toBeInTheDocument();
+    expect(screen.queryByText('Order review')).not.toBeInTheDocument();
   });
 
   it('prefills country and currency from checkout context as the email is typed (finding #8, REQ-04)', async () => {
@@ -231,6 +237,6 @@ describe('App (S1 buyer flow)', () => {
       'No customer record matches that email.',
     );
     // Still on the checkout phase — no confirmation rendered.
-    expect(screen.queryByText('Order confirmed')).not.toBeInTheDocument();
+    expect(screen.queryByText('Order review')).not.toBeInTheDocument();
   });
 });

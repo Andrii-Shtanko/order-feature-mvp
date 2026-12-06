@@ -27,6 +27,11 @@ export function unprocessable(message: string): HttpError {
   return new HttpError(422, message);
 }
 
+/** State conflict (REQ-29 late payment against the expiry deadline, INV-3). */
+export function conflict(message: string): HttpError {
+  return new HttpError(409, message);
+}
+
 export function notFound(message: string): HttpError {
   return new HttpError(404, message);
 }

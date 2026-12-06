@@ -1,25 +1,44 @@
 import { PoolClient } from 'pg';
-import { migration } from './migrations/0001_init';
+import { migration as migration0001 } from './migrations/0001_init';
+import { migration as migration0002 } from './migrations/0002_payments_notifications';
 import { closePool, getPool } from './pool';
 
 /**
  * Migration entrypoint for local development:
  *   DATABASE_URL=... npm run migrate -w server
  *
- * Applies 0001_init idempotently (CREATE TABLE without IF NOT EXISTS would
- * fail on re-run, so an applied marker table is used).
+ * Applies each registered migration idempotently (CREATE TABLE without
+ * IF NOT EXISTS would fail on re-run, so an applied marker row per
+ * migration name is used).
  */
 
-const applied = async (client: PoolClient): Promise<boolean> => {
+interface RegisteredMigration {
+  name: string;
+  up: (pgm: never) => Promise<void> | void;
+}
+
+/** All migrations in order; add new ones to the end of this list. */
+const MIGRATIONS: RegisteredMigration[] = [
+  { name: '0001_init', up: migration0001.up as RegisteredMigration['up'] },
+  {
+    name: '0002_payments_notifications',
+    up: migration0002.up as RegisteredMigration['up'],
+  },
+];
+
+const ensureMarkerTable = async (client: PoolClient): Promise<void> => {
   await client.query(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
       name TEXT PRIMARY KEY,
       applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
     )
   `);
+};
+
+const isApplied = async (client: PoolClient, name: string): Promise<boolean> => {
   const result = await client.query<{ name: string }>(
     'SELECT name FROM schema_migrations WHERE name = $1',
-    ['0001_init'],
+    [name],
   );
   return result.rows.length > 0;
 };
@@ -28,23 +47,27 @@ export async function migrate(): Promise<void> {
   const pool = getPool();
   const client = await pool.connect();
   try {
-    if (await applied(client)) {
-      console.log('Migration 0001_init already applied.');
-      return;
+    await ensureMarkerTable(client);
+    for (const migration of MIGRATIONS) {
+      if (await isApplied(client, migration.name)) {
+        console.log(`Migration ${migration.name} already applied.`);
+        continue;
+      }
+      await client.query('BEGIN');
+      try {
+        await migration.up({
+          sql: (statement: string) => client.query(statement).then(() => undefined),
+        } as never);
+        await client.query('INSERT INTO schema_migrations (name) VALUES ($1)', [
+          migration.name,
+        ]);
+        await client.query('COMMIT');
+        console.log(`Applied migration ${migration.name}.`);
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      }
     }
-    await client.query('BEGIN');
-    await migration.up({
-      sql: (statement: string) => client.query(statement).then(() => undefined),
-    } as never);
-    await client.query(
-      'INSERT INTO schema_migrations (name) VALUES ($1)',
-      ['0001_init'],
-    );
-    await client.query('COMMIT');
-    console.log('Applied migration 0001_init.');
-  } catch (err) {
-    await client.query('ROLLBACK');
-    throw err;
   } finally {
     client.release();
     await closePool();

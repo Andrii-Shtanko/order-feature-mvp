@@ -1,0 +1,291 @@
+import request from 'supertest';
+import { Pool } from 'pg';
+import { createApp } from '../../index';
+import { seed, FixtureRef } from '../../db/seed';
+import { runMigrationsInSchema } from '../../db/test-migrate';
+import { closePool, getPool } from '../../db/pool';
+
+/**
+ * S2 payment API integration tests (real Postgres, isolated schema).
+ * Covers the I/O matrix: success before expiry (REQ-28/33), idempotent
+ * repeat (REQ-32/INV-1), late rejection (REQ-29/INV-3), simulated failure
+ * + retry (REQ-30/31), stock-restore release (REQ-27) via the worker tick,
+ * and notification intent durability (REQ-34/38).
+ */
+
+process.env.DATABASE_URL =
+  process.env.DATABASE_URL ?? 'postgres://order_mvp:order_mvp@localhost:5432/order_mvp';
+
+jest.setTimeout(30000);
+
+describe('S2 payments API', () => {
+  let refs: FixtureRef;
+  const schema = `test_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
+
+  const buyer = 'alice@example.com';
+
+  const checkoutPayload = () => ({
+    email: buyer,
+    country: 'GB',
+    currency: 'GBP',
+    // bt-speaker (stock 40) keeps the suite independent of oak-chair stock,
+    // which other assertions and the worker spec consume.
+    lines: [{ productId: refs['product:bt-speaker'], qty: 2 }],
+  });
+
+  beforeAll(async () => {
+    process.env.PG_SEARCH_PATH = schema;
+    // The admin pool pins the schema per connection (not via ALTER
+    // DATABASE) so parallel jest workers running other spec files never
+    // interfere with this suite's schema.
+    const adminPool = new Pool({
+      connectionString: process.env.DATABASE_URL,
+      options: `-c search_path=${schema}`,
+    });
+    await adminPool.query(`CREATE SCHEMA IF NOT EXISTS ${schema}`);
+    await runMigrationsInSchema(adminPool, schema);
+    refs = await seed(adminPool);
+    adminPool.end();
+  });
+
+  afterAll(async () => {
+    const adminPool = new Pool({ connectionString: process.env.DATABASE_URL });
+    await adminPool.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+    adminPool.end();
+    delete process.env.PG_SEARCH_PATH;
+    await closePool();
+  });
+
+  async function createPendingOrder(): Promise<{ id: string; expiresAt: string }> {
+    const res = await request(createApp()).post('/orders').send(checkoutPayload());
+    expect(res.status).toBe(201);
+    return { id: res.body.id, expiresAt: res.body.expiresAt };
+  }
+
+  it('pays a pending order before expiry: paid snapshot, reservation consumed, intent queued (REQ-28/33/34/38)', async () => {
+    const order = await createPendingOrder();
+    const admin = getPool();
+
+    const res = await request(createApp())
+      .post(`/orders/${order.id}/payments`)
+      .send({ outcome: 'success' });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ status: 'paid', paymentStatus: 'paid' });
+
+    const reservations = await admin.query(
+      'SELECT * FROM stock_reservations WHERE order_id = $1',
+      [order.id],
+    );
+    expect(reservations.rows).toHaveLength(0);
+
+    // REQ-33: the stock decrement made at S1 reservation becomes permanent
+    // — products.stock reflects exactly the reserved quantity.
+    const stock = await admin.query<{ stock: number }>(
+      'SELECT stock FROM products WHERE id = $1',
+      [refs['product:bt-speaker']],
+    );
+    expect(stock.rows[0]!.stock).toBe(40 - 2);
+
+    const payments = await admin.query(
+      "SELECT id, status FROM payments WHERE order_id = $1 AND status = 'paid'",
+      [order.id],
+    );
+    expect(payments.rows).toHaveLength(1);
+
+    const intents = await admin.query(
+      "SELECT status FROM notification_intents WHERE payment_id = $1",
+      [payments.rows[0]!.id],
+    );
+    expect(intents.rows[0]!.status).toBe('queued');
+
+    const history = await admin.query(
+      'SELECT from_status, to_status, actor FROM order_status_history WHERE order_id = $1',
+      [order.id],
+    );
+    expect(history.rows[0]).toMatchObject({
+      from_status: 'pending',
+      to_status: 'paid',
+      actor: 'buyer',
+    });
+  });
+
+  it('returns the same success on repeat with exactly one payment row (REQ-32, INV-1)', async () => {
+    const order = await createPendingOrder();
+
+    const first = await request(createApp())
+      .post(`/orders/${order.id}/payments`)
+      .send({ outcome: 'success' });
+    const repeat = await request(createApp())
+      .post(`/orders/${order.id}/payments`)
+      .send({ outcome: 'success' });
+
+    expect(first.status).toBe(200);
+    expect(repeat.status).toBe(200);
+    expect(repeat.body.id).toBe(first.body.id);
+    expect(repeat.body.paymentStatus).toBe('paid');
+
+    const admin = getPool();
+    const payments = await admin.query(
+      "SELECT * FROM payments WHERE order_id = $1 AND status = 'paid'",
+      [order.id],
+    );
+    expect(payments.rows).toHaveLength(1);
+  });
+
+  it('rejects a late payment with 409 and records no payment row (REQ-29, INV-3)', async () => {
+    const order = await createPendingOrder();
+    const admin = getPool();
+    // Deadline is data (INV-2): move expires_at into the past without any
+    // worker tick, so the rejection depends on the deadline, not the worker.
+    await admin.query('UPDATE orders SET expires_at = now() - interval \'1 second\' WHERE id = $1', [
+      order.id,
+    ]);
+
+    const res = await request(createApp())
+      .post(`/orders/${order.id}/payments`)
+      .send({ outcome: 'success' });
+
+    expect(res.status).toBe(409);
+    expect(JSON.stringify(res.body)).toContain('expired');
+
+    const payments = await admin.query('SELECT * FROM payments WHERE order_id = $1', [
+      order.id,
+    ]);
+    expect(payments.rows).toHaveLength(0);
+  });
+
+  it('rejects payment on an already-expired order with 409 (REQ-29)', async () => {
+    const order = await createPendingOrder();
+    const admin = getPool();
+    await admin.query("UPDATE orders SET status = 'expired' WHERE id = $1", [order.id]);
+
+    const res = await request(createApp())
+      .post(`/orders/${order.id}/payments`)
+      .send({ outcome: 'success' });
+
+    expect(res.status).toBe(409);
+    const payments = await admin.query('SELECT * FROM payments WHERE order_id = $1', [
+      order.id,
+    ]);
+    expect(payments.rows).toHaveLength(0);
+  });
+
+  it('returns the existing success on a repeat request even after expires_at passes (REQ-32, review #2)', async () => {
+    const order = await createPendingOrder();
+    const admin = getPool();
+
+    const first = await request(createApp())
+      .post(`/orders/${order.id}/payments`)
+      .send({ outcome: 'success' });
+    expect(first.status).toBe(200);
+
+    // Backdate the deadline as data (INV-2) — the idempotent pre-check runs
+    // BEFORE the INV-3 deadline check, so the recorded success still stands.
+    await admin.query(
+      "UPDATE orders SET expires_at = now() - interval '1 hour' WHERE id = $1",
+      [order.id],
+    );
+
+    const repeat = await request(createApp())
+      .post(`/orders/${order.id}/payments`)
+      .send({ outcome: 'success' });
+    expect(repeat.status).toBe(200);
+    expect(repeat.body.paymentStatus).toBe('paid');
+    expect(repeat.body.id).toBe(order.id);
+
+    const payments = await admin.query(
+      "SELECT * FROM payments WHERE order_id = $1 AND status = 'paid'",
+      [order.id],
+    );
+    expect(payments.rows).toHaveLength(1);
+  });
+
+  it('rejects a failure outcome on an already-paid order with 409 (review #2)', async () => {
+    const order = await createPendingOrder();
+    const admin = getPool();
+
+    const paid = await request(createApp())
+      .post(`/orders/${order.id}/payments`)
+      .send({ outcome: 'success' });
+    expect(paid.status).toBe(200);
+
+    const res = await request(createApp())
+      .post(`/orders/${order.id}/payments`)
+      .send({ outcome: 'failure' });
+    expect(res.status).toBe(409);
+
+    // Exactly one successful payment still recorded (INV-1).
+    const payments = await admin.query(
+      "SELECT * FROM payments WHERE order_id = $1 AND status = 'paid'",
+      [order.id],
+    );
+    expect(payments.rows).toHaveLength(1);
+  });
+
+  it('reflected in the buyer order view: refetched snapshot reports paymentStatus paid (review #1)', async () => {
+    const order = await createPendingOrder();
+
+    const before = await request(createApp()).get(`/orders/${order.id}`);
+    expect(before.status).toBe(200);
+    expect(before.body.paymentStatus).toBe('pending');
+
+    const paid = await request(createApp())
+      .post(`/orders/${order.id}/payments`)
+      .send({ outcome: 'success' });
+    expect(paid.status).toBe(200);
+
+    const refetched = await request(createApp()).get(`/orders/${order.id}`);
+    expect(refetched.status).toBe(200);
+    expect(refetched.body.status).toBe('paid');
+    expect(refetched.body.paymentStatus).toBe('paid');
+  });
+
+  it('keeps the order pending on simulated failure and allows a retry that succeeds (REQ-30/31)', async () => {
+    const order = await createPendingOrder();
+    const admin = getPool();
+
+    const failed = await request(createApp())
+      .post(`/orders/${order.id}/payments`)
+      .send({ outcome: 'failure' });
+
+    expect(failed.status).toBe(422);
+    expect(failed.body.error).toBe(
+      'Payment failed. You can try again until the order expires.',
+    );
+
+    const afterFailure = await admin.query('SELECT status FROM orders WHERE id = $1', [
+      order.id,
+    ]);
+    expect(afterFailure.rows[0]!.status).toBe('pending');
+    const paymentsAfterFailure = await admin.query(
+      'SELECT * FROM payments WHERE order_id = $1',
+      [order.id],
+    );
+    expect(paymentsAfterFailure.rows).toHaveLength(0);
+
+    const retry = await request(createApp())
+      .post(`/orders/${order.id}/payments`)
+      .send({ outcome: 'success' });
+    expect(retry.status).toBe(200);
+    expect(retry.body.paymentStatus).toBe('paid');
+  });
+
+  it('returns 404 for an unknown order id and 400 for a malformed body', async () => {
+    const missing = await request(createApp())
+      .post('/orders/99999999-9999-9999-9999-999999999999/payments')
+      .send({ outcome: 'success' });
+    expect(missing.status).toBe(404);
+
+    const malformed = await request(createApp())
+      .post('/orders/not-a-uuid/payments')
+      .send({ outcome: 'success' });
+    expect(malformed.status).toBe(404);
+
+    const badOutcome = await createPendingOrder();
+    const res = await request(createApp())
+      .post(`/orders/${badOutcome.id}/payments`)
+      .send({ outcome: 'bogus' });
+    expect(res.status).toBe(400);
+  });
+});

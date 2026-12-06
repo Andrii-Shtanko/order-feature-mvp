@@ -4,7 +4,9 @@ import {
   CheckoutRequestDto,
   Country,
   Currency,
+  MailboxDto,
   OrderSnapshotDto,
+  PaymentOutcome,
 } from '@order-mvp/shared';
 
 /**
@@ -50,4 +52,23 @@ export function fetchCheckoutContext(email: string): Promise<{ country: Country;
   return fetch(`/api/checkout/context?email=${encodeURIComponent(email)}`).then((res) =>
     parse<{ country: Country; currency: Currency }>(res),
   );
+}
+
+/**
+ * Simulated payment (S2). Success returns the paid snapshot; a simulated
+ * failure and a late attempt reject with the server's message (422/409).
+ * The confirmation comes from this response — the client never mutates
+ * order state locally.
+ */
+export function payOrder(orderId: string, outcome: PaymentOutcome): Promise<OrderSnapshotDto> {
+  return fetch(`/api/orders/${orderId}/payments`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ outcome }),
+  }).then((res) => parse<OrderSnapshotDto>(res));
+}
+
+/** Local mailbox read seam (REQ-35); empty mailbox renders an empty list. */
+export function fetchMailbox(): Promise<MailboxDto> {
+  return fetch('/api/mailbox').then((res) => parse<MailboxDto>(res));
 }

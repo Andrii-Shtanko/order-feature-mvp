@@ -36,7 +36,10 @@ npm run migrate -w server
 # 4. Start the API (seeds fixture data idempotently at startup)
 npm run dev -w server          # http://localhost:4000, /healthz returns 200
 
-# 5. Start the buyer UI (in another terminal)
+# 5. Start the worker (expiry + confirmation-email delivery ticks)
+npm run dev:worker -w server   # polls Postgres every WORKER_POLL_INTERVAL_MS (default 5s)
+
+# 6. Start the buyer UI (in another terminal)
 npm run dev:web                # http://localhost:5173 (proxies /api -> :4000)
 ```
 
@@ -46,6 +49,15 @@ npm run dev:web                # http://localhost:5173 (proxies /api -> :4000)
 2. Pick quantities, then in the checkout panel enter **`alice@example.com`** (fixture customer). As the email is typed, the UI loads Alice's delivery defaults from `GET /checkout/context?email=` and prefills the editable **GB / GBP** selects (REQ-04) — you can still change either value. Enter coupon code **`ALICE10`** (owned by Alice, 10% off `furniture` lines only). On submit the UI resolves the code to its UUID via `GET /coupons/ALICE10` and sends `couponId` to `POST /orders` (finding #1: the API contract takes a UUID, not a code).
 3. Submit **Place order**. The confirmation renders the server-calculated snapshot: per-line `unit price / discount / VAT / line_total`, server-owned `subtotal`, order discount, VAT, and total — all computed from DB records, never from client input (REQ-15, INV-4). Delivery shows **Free** (REQ-23).
 4. The order is created **pending** with `expiresAt` = creation + 10 minutes (REQ-25, INV-2); in-stock units were reserved atomically and `products.stock` decremented (REQ-09).
+
+## Pay or expire walkthrough (S2)
+
+1. After checkout you land on the **order review** screen: the snapshot plus a `m:ss` countdown chip computed from the server-owned `expiresAt` (display-only — every state decision is a server response). Reloading the page restores the order from sessionStorage and refetches the snapshot.
+2. **Pay successfully** — click **Pay now**. The confirmation is immediate (REQ-34, INV-7): payment `Paid`, order `paid`, the reservation consumed (REQ-33), and the notification intent persisted in the same transaction (REQ-38, OQ-2). Within a few worker ticks the confirmation email appears under **Mailbox** (`GET /mailbox`) — delivery retries asynchronously and a temporary failure never duplicates the message (REQ-36, OQ-3) and never touches payment state (REQ-37, INV-6).
+3. **Simulate a failed payment** — click **Simulate failed payment** before the deadline. The order stays `pending` with the retry message "Payment failed. You can try again until the order expires." and another attempt is allowed (REQ-30/31).
+4. **Let an order expire** — leave a second order unpaid. To see it quickly, either shorten the deadline with `ORDER_EXPIRY_MINUTES=1 npm run dev -w server` or move `expires_at` into the past with SQL; on the next worker tick the order flips to `expired` regardless of any open browser (REQ-26/39), reserved stock is returned to the catalog exactly once (REQ-27), the review screen shows the expired explanation, and a late payment attempt is rejected with `409` (REQ-29, INV-3 — the deadline is data, not worker state).
+
+The S2 API surface is `POST /orders/:id/payments` (`{ "outcome": "success" | "failure" }`) and `GET /mailbox` — see `shared/contract.yaml` for the exact seams.
 
 ### Fixture data (seeded at API start, idempotent)
 
@@ -68,17 +80,19 @@ npm run test:coverage -w server
 npm run test:coverage -w web
 ```
 
-Integration tests (`server/src/features/checkout/api.spec.ts`) run against the Docker Postgres and cover the S1 I/O matrix: catalog (REQ-01), identity (REQ-02/03), country/currency (REQ-04/05/06), stock limits/reservation/backorder (REQ-07..11), coupons (REQ-12..17, INV-8), VAT (REQ-18/19), rounding (REQ-21/22), the pending snapshot with `expiresAt` (+10 min) (REQ-15/24/25, INV-2), server-owned totals (INV-4), and the buyer order view (`GET /orders/:id`).
+Integration tests (`server/src/features/checkout/api.spec.ts`, `server/src/features/payments/api.spec.ts`, `server/src/worker.spec.ts`) run against the Docker Postgres and cover the S1+S2 I/O matrices: catalog (REQ-01), identity (REQ-02/03), country/currency (REQ-04/05/06), stock limits/reservation/backorder (REQ-07..11), coupons (REQ-12..17, INV-8), VAT (REQ-18/19), rounding (REQ-21/22), the pending snapshot with `expiresAt` (+10 min) (REQ-15/24/25, INV-2), server-owned totals (INV-4), and the buyer order view (`GET /orders/:id`); the S2 suites cover the payment transaction (REQ-28/33/34/38), idempotent repeat (REQ-32, INV-1), late rejection (REQ-29, INV-3), failure + retry (REQ-30/31), manual-clock expiry with release-exactly-once (REQ-25/26/27/39, AD-2 — tests inject a `ManualClock`, never waiting ten real minutes), and flaky-transport retry with mailbox dedup (REQ-35/36/37, OQ-3).
 
 ## Engineering decisions recorded
 
 - **Postgres-backed durable state, not an in-process queue** (epic AD-1): orders, lines, and stock reservations commit in one transaction; the ten-minute expiry is server-recorded (`expires_at`) and browser-independent (INV-2). S2 adds the worker that enforces it.
 - **Pure pricing function**: `priceOrder(lines, coupon, vatRate)` (server/src/features/checkout/pricing.ts) has no I/O, so the REQ-16..22 edge cases are unit-tested separately from the transaction.
 - **Stock reservation race guard**: `UPDATE products SET stock = stock - $qty WHERE id = $id AND stock >= $qty` — rowcount 0 means a concurrent checkout raced below our snapshot, the line is rejected and the transaction rolls back. Backordered units never decrement stock (REQ-11).
-- **Simulated boundaries**: no payment/email/admin/refund logic exists in S1 by design; S1 creates only the pending order state those stories consume.
+- **Simulated boundaries**: no real payment/email integration and no admin/refund logic (S3 scope) by design; S1 creates the pending order state, S2 the payment/worker/mailbox seams they run on.
+- **Injected clock (S2, AD-2)**: every deadline and expiry decision reads a `Clock` (`server/src/time/clock.ts`) — `systemClock` in production, `ManualClock` in tests — so expiry behavior never depends on wall-clock waiting and tests never sleep.
+- **One-transaction payment (S2, OQ-2)**: payment success, order flip, reservation commit, and the notification intent commit together; the partial unique index `(order_id) WHERE status IN ('paid','refunded')` makes a second success impossible at the DB level (INV-1).
 
 ## Status
 
 - S1 "Browse and place an order" — implemented (this tree)
-- S2 "Pay or expire an order" — pending (consumes `GET /orders/:id` and the pending state)
+- S2 "Pay or expire an order" — implemented (this tree): payments, expiry worker, notification delivery, mailbox
 - S3 "Manage orders and full refunds" — pending

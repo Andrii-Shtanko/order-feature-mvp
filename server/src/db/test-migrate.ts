@@ -1,15 +1,30 @@
 import { Pool, PoolClient } from 'pg';
 import { migration as initMigration } from './migrations/0001_init';
+import { migration as paymentsMigration } from './migrations/0002_payments_notifications';
 
 /**
- * Test-only migration helper: applies the 0001 migration to a throwaway
- * schema so integration tests are isolated and repeatable. The migration
- * only uses `pgm.sql`, so a minimal builder shim suffices.
+ * Test-only migration helper: applies all registered migrations to a
+ * throwaway schema so integration tests are isolated and repeatable. The
+ * migrations only use `pgm.sql`, so a minimal builder shim suffices.
  */
 
 interface SqlBuilder {
   sql: (statement: string) => Promise<void>;
 }
+
+interface RegisteredMigration {
+  name: string;
+  up: (pgm: never) => Promise<void> | void;
+}
+
+/** Same ordered list as migrate-cli.ts — kept in sync by convention. */
+const MIGRATIONS: RegisteredMigration[] = [
+  { name: '0001_init', up: initMigration.up as RegisteredMigration['up'] },
+  {
+    name: '0002_payments_notifications',
+    up: paymentsMigration.up as RegisteredMigration['up'],
+  },
+];
 
 export async function runMigrationsInSchema(
   adminPool: Pool,
@@ -21,7 +36,9 @@ export async function runMigrationsInSchema(
   };
   try {
     await client.query(`SET search_path TO ${schema}`);
-    await initMigration.up(pgm as never);
+    for (const migration of MIGRATIONS) {
+      await migration.up(pgm as never);
+    }
   } finally {
     client.release();
   }

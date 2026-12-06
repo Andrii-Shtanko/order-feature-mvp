@@ -116,3 +116,27 @@ export interface CheckoutRequestDto {
 export interface ApiErrorDto {
   error: string;
 }
+
+/**
+ * Simulated payment outcome for `POST /orders/:id/payments` (S2).
+ * There is no real payment integration — the buyer picks an outcome
+ * (PRD boundary: Payment Simulator only).
+ */
+export const PAYMENT_OUTCOMES = ['success', 'failure'] as const;
+export type PaymentOutcome = (typeof PAYMENT_OUTCOMES)[number];
+
+/** One delivered confirmation email in the local mailbox (REQ-35). */
+export interface MailboxMessageDto {
+  id: string;
+  /** Recipient email address. */
+  to: string;
+  /** Message body composed at delivery time from the server snapshot. */
+  body: string;
+  /** ISO-8601 timestamp of delivery into the mailbox. */
+  deliveredAt: string;
+}
+
+/** GET /mailbox response (REQ-35): empty mailbox renders as an empty list. */
+export interface MailboxDto {
+  messages: MailboxMessageDto[];
+}

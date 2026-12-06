@@ -7,6 +7,8 @@ export interface Config {
   databaseUrl: string;
   /** Ten-minute unpaid-order deadline (REQ-25, INV-2). */
   orderExpiryMinutes: number;
+  /** Worker poll interval for the expiry + notification ticks (AD-1). */
+  workerPollIntervalMs: number;
   logLevel: string;
 }
 
@@ -22,6 +24,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       env.DATABASE_URL ??
       'postgres://order_mvp:order_mvp@localhost:5432/order_mvp',
     orderExpiryMinutes: intFromEnv(env.ORDER_EXPIRY_MINUTES, 10),
+    workerPollIntervalMs: intFromEnv(env.WORKER_POLL_INTERVAL_MS, 5000),
     logLevel: env.LOG_LEVEL ?? 'info',
   };
 }
