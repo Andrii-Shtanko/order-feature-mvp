@@ -73,20 +73,27 @@ accepted: false
 
 ## Action items
 
-*(пропозиції — рішення за людиною; fix-now не застосовуються автоматично)*
+*(пропозиції, ухвалені людиною 2026-12-06; усе виконано — follow-through нижче)*
 
-| # | Походження | Дія | Хто |
-|---|-----------|-----|-----|
-| 1 | Finding 1 (high seam) | Fix idempotent pre-check: ключувати за payments-рядком (`paidStatus()`-стиль), снапшот — з фактичного стану payments; додати seam-тест refund→repeat-pay і transition→repeat-pay. Shape: нова bug-історія або вхід у наступну сесію bmad-build | розробник (новий тікет за рішенням PO) |
-| 2 | Findings 2-5 (verification gaps) | Один тестовий PR: admin detail/list у refunded-стані; expiry-tick на paid; late failure 409; notification tick після refund | розробник |
-| 3 | Finding 6 | Перевести checkout/api.spec.ts на per-connection search_path (видалити ALTER DATABASE) — той самий патерн, що решта 3 spec-и | розробник |
-| 4 | Findings 7-8 | Свідоме рішення по demo-периметру: (а) задокументувати unauth /mailbox і UUID-scoping у README/contract як прийнятий MVP-caveat, або (б) тікет на scoping. Записати в deferred-work.md | людина (власник assessment) |
-| 5 | Findings 9-17 | Один cleanup-тикет: env-валідація, notification catch+лог, TTL на admin-сесії, qty-ліміт, instanceof VatRateError, refundRequested у buyer snapshot, prefill-dirty flag, React keys | розробник (опційно) |
-| 6 | Findings 18-21 | Тех-борг у наступних історіях: спільний test-harness, спільний snapshot-mapper, декомпозиція App.tsx, StatusPill | PO (при плануванні) |
+| # | Походження | Дія | Хто | Стан |
+|---|-----------|-----|-----|------|
+| 1 | Finding 1 (high seam) | Fix idempotent pre-check: ключувати за payments-рядком, снапшот — з фактичного стану payments; seam-тести refund→repeat-pay і transition→repeat-pay | розробник | ✅ виконано — `5c3d433` (plan-payment-idempotency-seam.md, 2 seam-тести) |
+| 2 | Findings 2-5 (verification gaps) | Тестовий PR: admin detail/list у refunded-стані; expiry-tick на paid; late failure 409; notification tick після refund | розробник | ✅ виконано — `347c90f` (plan-retro-verification-gaps.md, 5 тестів A–E) |
+| 3 | Finding 6 | checkout/api.spec.ts на per-connection search_path | розробник | ✅ виконано — `f143768` (plan-checkout-spec-schema-isolation.md) |
+| 4 | Findings 7-8 | Demo-периметр зафіксований як прийнятий MVP-caveat: README «Demo security perimeter» + deferred-work запис | людина (рішення ухвалене) | ✅ виконано — `bd58d19` |
+| 5 | Findings 9-17 | Cleanup: env-валідація, notification catch+лог, TTL admin-сесій (24h), qty-ліміт (999), instanceof VatRateError, refundRequested у buyer snapshot (+UI), prefill-dirty flag, React keys | розробник | ✅ виконано — `bd58d19` (+4 нові тести) |
+| 6 | Findings 18-21 | Тех-борг: спільний test-harness, спільний snapshot-mapper, useAdminSession + ErrorBanner у App.tsx, StatusPill | PO/розробник | ✅ виконано — `bd58d19` (~180 рядків дублювання прибрано) |
 
 ## Decision records
 
-*(пропозиції; жоден не задокументований як ADR — схвалення за людиною)*
+*(ухвалені людиною 2026-12-06; записи в `docs/decisions/`, один файл на рішення)*
+
+| # | Рішення | Звідки | Запис |
+|---|---------|--------|-------|
+| 1 | Refund зберігає order status, payment стає Refunded; history-рядок для refund не пишеться | S3 plan Design Notes + INV-11; коміт `9b484d`/`5c3d433` | ✅ [adr-refund-preserves-order-status.md](../../docs/decisions/adr-refund-preserves-order-status.md) |
+| 2 | REQ-46/47 session scoping — UI-рівень; eligibility на сервері | S3 plan Design Notes; README | ✅ [adr-ui-level-session-scoping.md](../../docs/decisions/adr-ui-level-session-scoping.md) |
+| 3 | Deadline-is-data: injected Clock + backdating у HTTP-тестах, ManualClock у worker-тестах | S2/S3 Design Notes; AD-2 | ✅ [adr-deadline-is-data.md](../../docs/decisions/adr-deadline-is-data.md) |
+| 4 | Customer counters — reserved schema, не підключені; REQ-53 пінає «не змінюються» | Aggregate finding 2 | ✅ [adr-customer-counters-reserved.md](../../docs/decisions/adr-customer-counters-reserved.md) |
 
 | # | Рішення | Звідки | Пропозиція |
 |---|---------|--------|-----------|

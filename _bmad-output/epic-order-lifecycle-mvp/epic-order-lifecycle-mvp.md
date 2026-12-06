@@ -1,6 +1,6 @@
 ---
 type: epic
-status: in-progress
+status: done
 refined: true
 title: "Order lifecycle MVP"
 okrs: [OKR-1, OKR-2, OKR-3]
