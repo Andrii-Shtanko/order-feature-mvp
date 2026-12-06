@@ -66,7 +66,8 @@ describe('useMailboxNotifications', () => {
       await jest.advanceTimersByTimeAsync(0);
     });
 
-    mockedFetchMailbox.mockResolvedValue({ messages: [message('m2'), message('m1')] });
+    // Server order is oldest first — the fresh message arrives LAST.
+    mockedFetchMailbox.mockResolvedValue({ messages: [message('m1'), message('m2')] });
     await act(async () => {
       await jest.advanceTimersByTimeAsync(10_000);
     });
@@ -83,7 +84,7 @@ describe('useMailboxNotifications', () => {
       await jest.advanceTimersByTimeAsync(0);
     });
 
-    mockedFetchMailbox.mockResolvedValue({ messages: [message('m2'), message('m1')] });
+    mockedFetchMailbox.mockResolvedValue({ messages: [message('m1'), message('m2')] });
     await act(async () => {
       await jest.advanceTimersByTimeAsync(10_000);
     });
@@ -107,7 +108,7 @@ describe('useMailboxNotifications', () => {
       await jest.advanceTimersByTimeAsync(0);
     });
 
-    mockedFetchMailbox.mockResolvedValue({ messages: [message('m2'), message('m1')] });
+    mockedFetchMailbox.mockResolvedValue({ messages: [message('m1'), message('m2')] });
     await act(async () => {
       await jest.advanceTimersByTimeAsync(10_000);
     });

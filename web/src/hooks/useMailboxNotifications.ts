@@ -34,12 +34,19 @@ export function useMailboxNotifications(sessionEmail?: string): {
       try {
         const data = await fetchMailbox(sessionEmail);
         if (cancelled) return;
-        const top = data.messages[0]?.id ?? null;
+        // The mailbox is ordered oldest first (server ORDER BY delivered_at),
+        // so the newest message is the LAST element — the one that changes
+        // when fresh mail arrives.
+        const newest = data.messages[data.messages.length - 1]?.id ?? null;
         // First successful poll seeds the marker — old mail never toasts.
-        if (lastSeenTopId.current !== null && top !== null && top !== lastSeenTopId.current) {
+        if (
+          lastSeenTopId.current !== null &&
+          newest !== null &&
+          newest !== lastSeenTopId.current
+        ) {
           setToast('You have a new notification.');
         }
-        if (top !== null) lastSeenTopId.current = top;
+        if (newest !== null) lastSeenTopId.current = newest;
       } catch {
         /* temporary failure — the next tick retries (REQ-36 spirit) */
       } finally {
