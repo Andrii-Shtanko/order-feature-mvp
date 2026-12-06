@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import CheckoutForm from './CheckoutForm';
 import { fetchCheckoutContext } from '../../api';
@@ -82,6 +82,21 @@ describe('CheckoutForm prefill-dirty (B.16)', () => {
       expect(screen.getByLabelText('Delivery country')).toHaveValue('IE');
       expect(screen.getByLabelText('Currency')).toHaveValue('EUR');
     });
+  });
+
+  it('shows unit price and line total per item row', () => {
+    jest.useRealTimers();
+    render(<CheckoutForm {...baseProps} />);
+
+    // 2 × £79.99: the row shows the qty-scaled line total on the right and
+    // the unit price as secondary text — never a bare unit figure that reads
+    // as the line amount, and never one long string that wraps in the
+    // narrow sidebar column.
+    const row = screen.getByText('Oak Dining Chair × 2').closest('li');
+    expect(row).not.toBeNull();
+    const lineTotal = within(row!).getByText('£159.98');
+    expect(lineTotal).not.toHaveTextContent('each');
+    expect(within(row!).getByText('£79.99 each')).toBeInTheDocument();
   });
 
   async function actAdvance(ms: number): Promise<void> {

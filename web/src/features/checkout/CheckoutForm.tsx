@@ -179,11 +179,16 @@ export default function CheckoutForm({
         ) : (
           <ul className="divide-border-default divide-y">
             {selected.map((p) => (
-              <li key={p.id} className="font-mono flex justify-between py-1 text-sm">
-                <span>
+              <li key={p.id} className="flex justify-between gap-3 py-1 text-sm">
+                <span className="min-w-0">
                   {p.name} × {quantities[p.id]}
+                  <span className="text-text-secondary block text-xs">
+                    {formatMoney(p.prices[currency] ?? 0, currency)} each
+                  </span>
                 </span>
-                <span>{formatMoney(p.prices[currency] ?? 0, currency)}</span>
+                <span className="shrink-0 tabular-nums">
+                  {formatMoney((p.prices[currency] ?? 0) * (quantities[p.id] ?? 0), currency)}
+                </span>
               </li>
             ))}
           </ul>
