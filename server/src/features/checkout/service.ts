@@ -2,6 +2,7 @@ import { Pool, PoolClient } from 'pg';
 import { Country, COUNTRIES, Currency, CURRENCIES, OrderSnapshotDto } from '@order-mvp/shared';
 import { withTransaction } from '../../db/pool';
 import { notFound, unprocessable } from '../../http/errors';
+import { minorUnitsToMajor } from './minor-units';
 import { Clock, systemClock } from '../../time/clock';
 import {
   expiryFrom,
@@ -37,6 +38,7 @@ interface ProductRow {
   category: string | null;
   stock: number;
   allow_selling_when_out_of_stock: boolean;
+  /** Integer minor units per currency, e.g. {"GBP": 7999} == £79.99. */
   prices: Record<string, number | undefined>;
 }
 
@@ -131,9 +133,11 @@ export class CheckoutService {
         throw unprocessable(`Line ${index + 1} references an unknown product.`);
       }
       // REQ-06: no price in the selected currency — reject the line without
-      // any conversion or fallback.
-      const unitPrice = product.prices[payload.currency];
-      if (typeof unitPrice !== 'number' || !Number.isFinite(unitPrice) || unitPrice < 0) {
+      // any conversion or fallback. Stored prices are integer minor units;
+      // minorUnitsToMajor scales to the major-unit pricing boundary and
+      // rejects malformed values as line data errors (REQ-07 style).
+      const unitPrice = minorUnitsToMajor(product.prices[payload.currency]);
+      if (unitPrice === null) {
         throw unprocessable(
           `Line ${index + 1} (${product.name}) has no price in ${payload.currency}.`,
         );

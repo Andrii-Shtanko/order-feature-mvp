@@ -1,10 +1,12 @@
 import { Pool } from 'pg';
 import { CatalogDto, Currency, ProductDto } from '@order-mvp/shared';
+import { minorUnitsToMajor } from '../checkout/minor-units';
 
 /**
  * Catalog feature (REQ-01): active products with name, description,
- * category, stock, and explicit GBP/EUR prices. Prices are passed through
- * exactly as recorded — never converted or defaulted.
+ * category, stock, and explicit GBP/EUR prices. Stored prices are integer
+ * minor units; this service is the boundary that converts them to the
+ * major-unit DTO — the API output and UI amounts are unchanged.
  */
 
 interface ProductDbRow {
@@ -14,6 +16,7 @@ interface ProductDbRow {
   category: string | null;
   stock: number;
   allow_selling_when_out_of_stock: boolean;
+  /** Integer minor units per currency, e.g. {"GBP": 7999} == £79.99. */
   prices: Record<string, number | undefined>;
 }
 
@@ -32,9 +35,9 @@ export class CatalogService {
     const products: ProductDto[] = result.rows.map((row) => {
       const prices: Partial<Record<Currency, number>> = {};
       for (const currency of ['GBP', 'EUR'] as const) {
-        const value = row.prices[currency];
-        if (typeof value === 'number' && Number.isFinite(value)) {
-          prices[currency] = value;
+        const major = minorUnitsToMajor(row.prices[currency]);
+        if (major !== null) {
+          prices[currency] = major;
         }
       }
       return {

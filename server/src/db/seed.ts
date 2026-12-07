@@ -53,6 +53,7 @@ export async function seed(client: Pool): Promise<FixtureRef> {
     category: string;
     stock: number;
     allow: boolean;
+    /** Integer minor units (pence/cents), e.g. 7999 == £79.99. */
     prices: Record<string, number>;
   }> = [
     {
@@ -62,7 +63,7 @@ export async function seed(client: Pool): Promise<FixtureRef> {
       category: 'furniture',
       stock: 12,
       allow: false,
-      prices: { GBP: 79.99, EUR: 92.5 },
+      prices: { GBP: 7999, EUR: 9250 },
     },
     {
       key: 'walnut-desk',
@@ -71,7 +72,7 @@ export async function seed(client: Pool): Promise<FixtureRef> {
       category: 'furniture',
       stock: 3,
       allow: true,
-      prices: { GBP: 249.0, EUR: 289.0 },
+      prices: { GBP: 24900, EUR: 28900 },
     },
     {
       key: 'bt-speaker',
@@ -80,7 +81,7 @@ export async function seed(client: Pool): Promise<FixtureRef> {
       category: 'electronics',
       stock: 40,
       allow: false,
-      prices: { GBP: 45.5, EUR: 52.0 },
+      prices: { GBP: 4550, EUR: 5200 },
     },
     {
       key: 'usb-hub',
@@ -89,7 +90,7 @@ export async function seed(client: Pool): Promise<FixtureRef> {
       category: 'electronics',
       stock: 0,
       allow: true,
-      prices: { GBP: 29.99, EUR: 34.5 },
+      prices: { GBP: 2999, EUR: 3450 },
     },
     {
       key: 'eur-only-lamp',
@@ -98,7 +99,7 @@ export async function seed(client: Pool): Promise<FixtureRef> {
       category: 'electronics',
       stock: 8,
       allow: false,
-      prices: { EUR: 60.0 },
+      prices: { EUR: 6000 },
     },
   ];
   for (const p of products) {

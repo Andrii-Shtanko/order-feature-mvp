@@ -365,10 +365,11 @@ describe('S1 API (integration)', () => {
          ON CONFLICT DO NOTHING`,
         [aliceEmail, couponId],
       );
-      // Furniture product with a 0.01 GBP price — discount 1% of 0.01 = 0.0001 -> 0.00.
+      // Furniture product with a 1-minor-unit (£0.01) price — stored prices
+      // are integer minor units; discount 1% of 0.01 = 0.0001 -> 0.00.
       const product = await adminPool().query<{ id: string }>(
         `INSERT INTO products (name, description, category, stock, prices)
-         VALUES ('Penny Stool', 'Rounds to a zero-value coupon discount.', 'furniture', 5, '{"GBP": 0.01}')
+         VALUES ('Penny Stool', 'Rounds to a zero-value coupon discount.', 'furniture', 5, '{"GBP": 1}')
          ON CONFLICT (name) DO NOTHING
          RETURNING id`,
       );

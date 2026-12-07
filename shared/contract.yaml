@@ -54,7 +54,7 @@ as the email is typed.
 
 ## GET /products — Catalog (S1 owns)
 
-- `200` — `CatalogDto` (active products with names, descriptions, categories, stock, explicit GBP and EUR prices: REQ-01).
+- `200` — `CatalogDto` (active products with names, descriptions, categories, stock, explicit GBP and EUR prices: REQ-01). The API and DTO keep major-unit (2 dp) prices; the database stores integer minor units and the catalog service converts at the boundary.
 - `500` — generic internal error.
 
 ## POST /orders/:id/payments — Simulated payment (S2 owns)

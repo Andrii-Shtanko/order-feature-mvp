@@ -3,6 +3,7 @@ import { migration as migration0001 } from './migrations/0001_init';
 import { migration as migration0002 } from './migrations/0002_payments_notifications';
 import { migration as migration0003 } from './migrations/0003_refunds';
 import { migration as migration0004 } from './migrations/0004_order_status_notifications';
+import { migration as migration0005 } from './migrations/0005_product_prices_minor_units';
 import { closePool, getPool } from './pool';
 
 /**
@@ -30,6 +31,10 @@ const MIGRATIONS: RegisteredMigration[] = [
   {
     name: '0004_order_status_notifications',
     up: migration0004.up as RegisteredMigration['up'],
+  },
+  {
+    name: '0005_product_prices_minor_units',
+    up: migration0005.up as RegisteredMigration['up'],
   },
 ];
 

@@ -99,7 +99,11 @@ export interface ProductDto {
   /** Non-negative integer units currently in stock. */
   stock: number;
   allowSellingWhenOutOfStock: boolean;
-  /** Explicit per-currency unit prices; a missing currency means REQ-06 rejection at checkout. */
+  /**
+   * Explicit per-currency unit prices in major units (2 dp); a missing
+   * currency means REQ-06 rejection at checkout. Stored DB values are
+   * integer minor units; the API boundary converts them.
+   */
   prices: Partial<Record<Currency, number>>;
 }
 
