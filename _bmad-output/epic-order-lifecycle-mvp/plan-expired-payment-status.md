@@ -43,7 +43,7 @@ Oneshot route: focused read-model/API contract correction with no database or wo
 - No payment row is created for expiry. The payment table constraint and migration remain unchanged.
 - Unit tests cover `expired`, `pending`, and preservation of `paid`/`refunded`; web admin list and status-pill tests cover label/palette.
 - Quick review pass 1 found that broadening shared `PaymentStatus` also widened the admin refund-confirm response type. Fixed by narrowing `AdminRefundConfirmResponseDto.paymentStatus` to `'refunded'`, matching the endpoint contract.
-- Environment note: DB-backed payment/admin API suites could not initialize because local Postgres is unavailable (`AggregateError` at harness schema creation).
+- Environment note: DB-backed payment/admin API suites could not initialize because local Postgres is unavailable (`AggregateError` at harness schema creation). RESOLVED in a follow-up commit: Postgres started, suites ran; the admin history test exposed a pre-existing ordering flake (SQL `now()` vs injected clock in history rows), fixed by threading `Clock` into `OrdersService` (ADR-0002 caveat). Full server suite now green: 131 tests.
 
 ## Verification
 
