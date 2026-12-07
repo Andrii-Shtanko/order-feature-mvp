@@ -63,7 +63,7 @@ export class OrdersService {
     return mapOrderSnapshotFromDb({
       order,
       lines: linesResult.rows,
-      paymentStatus: (order.payment_status ?? 'pending') as OrderSnapshotDto['paymentStatus'],
+      paymentStatus: resolvePaymentStatus(order.status, order.payment_status),
       refundRequested: order.refund_requested,
     });
   }
@@ -95,7 +95,7 @@ export class OrdersService {
       country: row.country as AdminOrderListItemDto['country'],
       currency: row.currency as AdminOrderListItemDto['currency'],
       status: row.status as AdminOrderListItemDto['status'],
-      paymentStatus: (row.payment_status ?? 'pending') as AdminOrderListItemDto['paymentStatus'],
+      paymentStatus: resolvePaymentStatus(row.status, row.payment_status),
       refundRequested: row.refund_requested,
       total: Number(row.total),
       createdAt: row.created_at.toISOString(),
@@ -230,7 +230,7 @@ export class OrdersService {
     const snapshot = mapOrderSnapshotFromDb({
       order,
       lines: linesResult.rows,
-      paymentStatus: (order.payment_status ?? 'pending') as OrderSnapshotDto['paymentStatus'],
+      paymentStatus: resolvePaymentStatus(order.status, order.payment_status),
       refundRequested: order.refund_requested,
     });
     return {
@@ -259,6 +259,20 @@ interface OrderDbRow extends OrderHeaderDbRow {
   /** The order's successful payment status ('paid'/'refunded'), or null. */
   payment_status: string | null;
   refund_requested: boolean;
+}
+
+/**
+ * Resolves the read-model payment status. The order is the source of expiry;
+ * payment rows record actual payment outcomes only.
+ */
+export function resolvePaymentStatus(
+  orderStatus: string,
+  paymentStatus: string | null,
+): OrderSnapshotDto['paymentStatus'] {
+  if (paymentStatus === 'paid' || paymentStatus === 'refunded') {
+    return paymentStatus;
+  }
+  return orderStatus === 'expired' ? 'expired' : 'pending';
 }
 
 interface AdminListRow {

@@ -23,6 +23,10 @@ describe('S3 admin API (integration)', () => {
   const createPendingOrder = async (): Promise<{ id: string; expiresAt: string }> =>
     harness.createPendingOrder();
 
+  const expireOrder = async (orderId: string): Promise<void> => {
+    await getPool().query("UPDATE orders SET status = 'expired' WHERE id = $1", [orderId]);
+  };
+
   /** Creates a pending order, then pays it (simulated success). */
   const createPaidOrder = async (): Promise<ReturnType<typeof harness.createPaidOrder>> =>
     harness.createPaidOrder();
@@ -122,6 +126,28 @@ describe('S3 admin API (integration)', () => {
         .set('Authorization', `Bearer ${token}`);
       const row = (res.body.orders as AdminOrderListItemDto[]).find((o) => o.id === order.id);
       expect(row).toMatchObject({ status: 'pending', paymentStatus: 'pending' });
+    });
+
+    it('shows expired payment status for an expired unpaid order without a payment row', async () => {
+      const order = await createPendingOrder();
+      await expireOrder(order.id);
+      const token = await login();
+
+      const list = await request(createApp())
+        .get('/admin/orders')
+        .set('Authorization', `Bearer ${token}`);
+      expect(list.status).toBe(200);
+      const row = (list.body.orders as AdminOrderListItemDto[]).find((item) => item.id === order.id);
+      expect(row).toMatchObject({ status: 'expired', paymentStatus: 'expired' });
+
+      const detail = await request(createApp())
+        .get(`/admin/orders/${order.id}`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(detail.status).toBe(200);
+      expect(detail.body).toMatchObject({ status: 'expired', paymentStatus: 'expired' });
+
+      const payments = await getPool().query('SELECT id FROM payments WHERE order_id = $1', [order.id]);
+      expect(payments.rows).toHaveLength(0);
     });
   });
 

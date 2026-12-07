@@ -21,7 +21,8 @@ export type Currency = (typeof CURRENCIES)[number];
 export const ORDER_STATUSES = ['pending', 'paid', 'processing', 'completed', 'expired'] as const;
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
 
-export const PAYMENT_STATUSES = ['pending', 'paid', 'refunded'] as const;
+/** `expired` is derived from an expired order in read DTOs; payment rows remain pending/paid/refunded. */
+export const PAYMENT_STATUSES = ['pending', 'paid', 'refunded', 'expired'] as const;
 export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
 
 export type CouponCategory = 'furniture' | 'electronics' | null;
@@ -207,6 +208,6 @@ export interface TransitionRequestDto {
 export interface AdminRefundConfirmResponseDto {
   paymentId: string;
   orderId: string;
-  paymentStatus: PaymentStatus;
+  paymentStatus: 'refunded';
   orderStatus: OrderStatus;
 }
