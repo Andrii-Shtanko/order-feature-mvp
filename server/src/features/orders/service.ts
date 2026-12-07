@@ -7,6 +7,7 @@ import {
 } from '@order-mvp/shared';
 import { withTransaction } from '../../db/pool';
 import { conflict, notFound } from '../../http/errors';
+import { Clock, systemClock } from '../../time/clock';
 import { mapOrderSnapshotFromDb, OrderHeaderDbRow } from '../shared/order-snapshot';
 
 /**
@@ -29,7 +30,10 @@ interface LineDbRow {
 }
 
 export class OrdersService {
-  constructor(private readonly pool: Pool) {}
+  constructor(
+    private readonly pool: Pool,
+    private readonly clock: Clock = systemClock,
+  ) {}
 
   async getOrder(orderId: string): Promise<OrderSnapshotDto> {
     const orderResult = await this.pool.query<OrderDbRow>(
@@ -168,8 +172,8 @@ export class OrdersService {
       }
       await client.query(
         `INSERT INTO order_status_history (order_id, from_status, to_status, changed_at, actor)
-         VALUES ($1, $2, $3, now(), 'admin')`,
-        [orderId, from, to],
+         VALUES ($1, $2, $3, $4, 'admin')`,
+        [orderId, from, to, this.clock.now()],
       );
       // Status-change notification (outbox): only transitions the buyer
       // cares about — 'processing' and 'completed' (the payment letter
@@ -294,6 +298,6 @@ interface HistoryRow {
   actor: string;
 }
 
-export function ordersService(pool: Pool): OrdersService {
-  return new OrdersService(pool);
+export function ordersService(pool: Pool, clock: Clock = systemClock): OrdersService {
+  return new OrdersService(pool, clock);
 }
