@@ -277,7 +277,7 @@ export class PaymentService {
    */
   async confirmRefund(
     paymentId: string,
-  ): Promise<{ paymentId: string; orderId: string; paymentStatus: PaymentStatus; orderStatus: string }> {
+  ): Promise<{ paymentId: string; orderId: string; paymentStatus: 'refunded'; orderStatus: string }> {
     return withTransaction(async (client) => {
       const paymentResult = await client.query<{
         id: string;

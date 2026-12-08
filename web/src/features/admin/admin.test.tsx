@@ -73,6 +73,17 @@ const orders: AdminOrderListItemDto[] = [
     total: 91,
     createdAt: '2026-12-06T12:05:00Z',
   },
+  {
+    id: 'cccccccc-cccc-cccc-cccc-cccccccccccc',
+    email: 'sinead@example.com',
+    country: 'IE',
+    currency: 'GBP',
+    status: 'expired',
+    paymentStatus: 'expired',
+    refundRequested: false,
+    total: 0,
+    createdAt: '2026-12-06T12:06:00Z',
+  },
 ];
 
 describe('AdminOrders (REQ-40)', () => {
@@ -83,6 +94,7 @@ describe('AdminOrders (REQ-40)', () => {
     expect(screen.getByText('alice@example.com')).toBeInTheDocument();
     expect(screen.getAllByText('paid').length).toBeGreaterThanOrEqual(2);
     expect(screen.getAllByText('pending').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('expired')).toHaveLength(2);
     expect(screen.getByText('£109.20')).toBeInTheDocument();
 
     await userEvent.click(screen.getByTestId(`admin-order-${orders[0]!.id}`));

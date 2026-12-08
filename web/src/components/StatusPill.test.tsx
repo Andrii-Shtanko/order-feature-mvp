@@ -18,6 +18,11 @@ describe('StatusPill (C.21)', () => {
     expect(screen.getByText('paid')).toHaveClass('bg-status-paid/10', 'text-status-paid');
   });
 
+  it('uses the existing expired styling for an expired payment status', () => {
+    render(<StatusPill label="expired" status="expired" />);
+    expect(screen.getByText('expired')).toHaveClass('bg-status-expired/10', 'text-status-expired');
+  });
+
   it('rounds through the shared pill markup', () => {
     render(<StatusPill label="pending" status="pending" />);
     expect(screen.getByText('pending')).toHaveClass('rounded-full', 'px-3', 'py-1');

@@ -7,6 +7,7 @@ import {
 } from '@order-mvp/shared';
 import { withTransaction } from '../../db/pool';
 import { conflict, notFound } from '../../http/errors';
+import { Clock, systemClock } from '../../time/clock';
 import { mapOrderSnapshotFromDb, OrderHeaderDbRow } from '../shared/order-snapshot';
 
 /**
@@ -29,7 +30,10 @@ interface LineDbRow {
 }
 
 export class OrdersService {
-  constructor(private readonly pool: Pool) {}
+  constructor(
+    private readonly pool: Pool,
+    private readonly clock: Clock = systemClock,
+  ) {}
 
   async getOrder(orderId: string): Promise<OrderSnapshotDto> {
     const orderResult = await this.pool.query<OrderDbRow>(
@@ -63,7 +67,7 @@ export class OrdersService {
     return mapOrderSnapshotFromDb({
       order,
       lines: linesResult.rows,
-      paymentStatus: (order.payment_status ?? 'pending') as OrderSnapshotDto['paymentStatus'],
+      paymentStatus: resolvePaymentStatus(order.status, order.payment_status),
       refundRequested: order.refund_requested,
     });
   }
@@ -95,7 +99,7 @@ export class OrdersService {
       country: row.country as AdminOrderListItemDto['country'],
       currency: row.currency as AdminOrderListItemDto['currency'],
       status: row.status as AdminOrderListItemDto['status'],
-      paymentStatus: (row.payment_status ?? 'pending') as AdminOrderListItemDto['paymentStatus'],
+      paymentStatus: resolvePaymentStatus(row.status, row.payment_status),
       refundRequested: row.refund_requested,
       total: Number(row.total),
       createdAt: row.created_at.toISOString(),
@@ -168,8 +172,8 @@ export class OrdersService {
       }
       await client.query(
         `INSERT INTO order_status_history (order_id, from_status, to_status, changed_at, actor)
-         VALUES ($1, $2, $3, now(), 'admin')`,
-        [orderId, from, to],
+         VALUES ($1, $2, $3, $4, 'admin')`,
+        [orderId, from, to, this.clock.now()],
       );
       // Status-change notification (outbox): only transitions the buyer
       // cares about — 'processing' and 'completed' (the payment letter
@@ -230,7 +234,7 @@ export class OrdersService {
     const snapshot = mapOrderSnapshotFromDb({
       order,
       lines: linesResult.rows,
-      paymentStatus: (order.payment_status ?? 'pending') as OrderSnapshotDto['paymentStatus'],
+      paymentStatus: resolvePaymentStatus(order.status, order.payment_status),
       refundRequested: order.refund_requested,
     });
     return {
@@ -261,6 +265,20 @@ interface OrderDbRow extends OrderHeaderDbRow {
   refund_requested: boolean;
 }
 
+/**
+ * Resolves the read-model payment status. The order is the source of expiry;
+ * payment rows record actual payment outcomes only.
+ */
+export function resolvePaymentStatus(
+  orderStatus: string,
+  paymentStatus: string | null,
+): OrderSnapshotDto['paymentStatus'] {
+  if (paymentStatus === 'paid' || paymentStatus === 'refunded') {
+    return paymentStatus;
+  }
+  return orderStatus === 'expired' ? 'expired' : 'pending';
+}
+
 interface AdminListRow {
   id: string;
   email: string;
@@ -280,6 +298,6 @@ interface HistoryRow {
   actor: string;
 }
 
-export function ordersService(pool: Pool): OrdersService {
-  return new OrdersService(pool);
+export function ordersService(pool: Pool, clock: Clock = systemClock): OrdersService {
+  return new OrdersService(pool, clock);
 }

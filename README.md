@@ -116,6 +116,13 @@ npm run test:coverage -w server # lcov + text summary, written to server/coverag
 npm run test:coverage -w web # lcov + text summary, written to web/coverage/
 ```
 
+Latest measured figures (full suites green at measurement time, Docker Postgres running for the DB-backed integration suites):
+
+| Workspace | Statements | Branches | Functions | Lines |
+|---|---|---|---|---|
+| server (141 tests) | 90.89% | 79.78% | 91.08% | 90.95% |
+| web (76 tests) | 75.86% | 70.19% | 65.3% | 77.68% |
+
 ## Architecture deliverable
 
 The epic's technical design — production components, infrastructure, responsibilities, and data flows (including the refund and admin flows) — lives in [`_bmad-output/epic-order-lifecycle-mvp/arch-epic-order-lifecycle-mvp/arch-epic-order-lifecycle-mvp.md`](\_bmad-output/epic-order-lifecycle-mvp/arch-epic-order-lifecycle-mvp/arch-epic-order-lifecycle-mvp.md).
@@ -138,6 +145,26 @@ These caveats are also recorded in `_bmad-output/epic-order-lifecycle-mvp/deferr
 - **Simulated boundaries**: no real payment/email integration and no admin/refund logic (S3 scope) by design; S1 creates the pending order state, S2 the payment/worker/mailbox seams they run on.
 - **Injected clock**: every deadline and expiry decision reads a `Clock` (`server/src/time/clock.ts`) — `systemClock` in production, `ManualClock` in tests — so expiry behavior never depends on wall-clock waiting and tests never sleep.
 - **One-transaction payment**: payment success, order flip, reservation commit, and the notification intent commit together; the partial unique index `(order_id) WHERE status IN ('paid','refunded')` makes a second success impossible at the DB level.
+- **Prices in integer minor units at rest, major units at the boundary**: `products.prices` JSONB stores pence/cents (`{"GBP": 7999}`); checkout pricing and the catalog service scale `/100` at the DTO boundary, so API output and UI amounts stay two-decimal major units. Migration `0005` converts existing data and aborts with an explicit error on invalid legacy prices (non-numeric, negative, >2 decimal places, null, non-integer after scaling). Historical `order_lines` snapshots remain major-unit `NUMERIC(12,2)`.
+- **Expired payment status is read-model-derived**: `paymentStatus: 'expired'` for expired unpaid orders is computed from `orders.status` in buyer/admin read models — no payment row is created for expiry, and a recorded `paid`/`refunded` status always wins.
+
+## AI-assisted development
+
+This project was built with AI tools in the roles described by the assessment: AI supported requirements analysis and planning (the BMAD-method artifacts under `_bmad-output/`), implementation, and review (independent review passes flagged issues that were then fixed, e.g. the minor-unit migration validation gaps found by a review pass and closed in the same change).
+
+Representative prompts from the final assessment-compliance follow-up (Claude Code; excerpts are from this follow-up only, not a complete history):
+
+> "передивись пдф завдання і перевір чи повністю задовольняє проект це завдання" — review the assessment PDF against the project and report the gaps.
+
+> "Виправ знайдені невідповідності та перевір проєкт повторно" — fix the found mismatches and re-verify the project; the follow-up then chose BMAD execution and ordered fixes as separate stories (expired payment status first, then minor-unit prices).
+
+> "і давай все таки вкористаємо підхід minorUnits" — switch the price-model decision to storing integer minor units internally while keeping the two-decimal major-unit API/UI boundary.
+
+> "а на UI будемо показувати так як зараз і є" — keep UI prices displayed exactly as they are today.
+
+> "ні, ти мав процювати по BMAD" — correction to run the work through the BMAD build workflow instead of ad-hoc planning.
+
+Planning artifacts (initiative, epic, PRD, architecture, UX companions, story plans, retrospectives) live in `_bmad-output/` and were produced and revised through AI-facilitated BMAD sessions with human approval at each checkpoint.
 
 ## Status
 

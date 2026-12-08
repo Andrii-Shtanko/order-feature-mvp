@@ -160,6 +160,10 @@ describe('S2 payments API', () => {
       order.id,
     ]);
     expect(payments.rows).toHaveLength(0);
+
+    const buyerView = await request(createApp()).get(`/orders/${order.id}`);
+    expect(buyerView.status).toBe(200);
+    expect(buyerView.body).toMatchObject({ status: 'expired', paymentStatus: 'expired' });
   });
 
   it('returns the existing success on a repeat request even after expires_at passes (REQ-32, review #2)', async () => {

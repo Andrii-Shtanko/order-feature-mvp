@@ -45,14 +45,16 @@ as the email is typed.
 
 ## GET /orders/:id — Buyer order view (S1 emits, S2/S3 consume)
 
-- `200` — `OrderSnapshotDto`.
+- `200` — `OrderSnapshotDto`. For an unpaid order whose order status is
+  `expired`, the read model reports `paymentStatus: 'expired'`; this is derived
+  from the order state and does not create a payment row.
 - `404` — unknown order id (id-format-valid but absent); a non-UUID id gets
   the same 404 shape (it can never resolve to an order).
 - Session scoping (REQ-46) is added by S2/S3; S1 exposes the plain view.
 
 ## GET /products — Catalog (S1 owns)
 
-- `200` — `CatalogDto` (active products with names, descriptions, categories, stock, explicit GBP and EUR prices: REQ-01).
+- `200` — `CatalogDto` (active products with names, descriptions, categories, stock, explicit GBP and EUR prices: REQ-01). The API and DTO keep major-unit (2 dp) prices; the database stores integer minor units and the catalog service converts at the boundary.
 - `500` — generic internal error.
 
 ## POST /orders/:id/payments — Simulated payment (S2 owns)
@@ -107,7 +109,8 @@ missing or unknown token is a generic `401` (INV-5).
 
 - `200` — `{ "orders": AdminOrderListItemDto[] }`: `id`, `email`, `country`,
   `currency`, `status`, `paymentStatus`, `refundRequested`, `total`,
-  `createdAt`. Newest first.
+  `createdAt`. Newest first. For an expired unpaid order, the read model reports
+  `paymentStatus: 'expired'` derived from `status`, without creating a payment row.
 - `401` — no/invalid bearer (INV-5).
 
 ## GET /admin/orders/:id — Admin order detail (S3 owns, REQ-41)
@@ -116,7 +119,8 @@ missing or unknown token is a generic `401` (INV-5).
   `history: OrderStatusHistoryEntryDto[]` (`fromStatus`, `toStatus`,
   `changedAt`, `actor` — append-only, oldest first), `refundRequested`
   (INV-9 flag) and `paymentId` (the successful payment, for the refund
-  confirm seam).
+  confirm seam). For an expired unpaid order, `paymentStatus` is `expired`,
+  derived from the order state without creating a payment row.
 - `404` — unknown order id (same generic shape as the buyer view).
 
 ## POST /admin/orders/:id/transitions — Admin order transition (S3 owns, REQ-43/44/45)
@@ -150,9 +154,11 @@ No request body. UI scoping: sent only from the submitting browser session
 Requires the admin bearer (INV-5). No request body.
 
 - `200` — `{ "paymentId", "orderId", "paymentStatus": "refunded",
-  "orderStatus" }`. One rowcount-guarded `UPDATE payments SET status =
-  'refunded' WHERE id = $1 AND status = 'paid'`; the order status is never
-  touched (INV-11) and customer counters never change (REQ-53).
+  "orderStatus" }`. The response status is always `refunded`; read-model-only
+  payment statuses such as `expired` never appear here. One rowcount-guarded
+  `UPDATE payments SET status = 'refunded' WHERE id = $1 AND status = 'paid'`;
+  the order status is never touched (INV-11) and customer counters never
+  change (REQ-53).
 - `409` — no buyer request on the payment (INV-9), payment not `paid`, or
   already `refunded` (REQ-52).
 - `404` — unknown payment id.
@@ -160,7 +166,7 @@ Requires the admin bearer (INV-5). No request body.
 ## Status enums (shared, frozen for S1–S3)
 
 - `OrderStatus`: `pending | paid | processing | completed | expired`
-- `PaymentStatus`: `pending | paid | refunded`
+- `PaymentStatus`: `pending | paid | refunded | expired` (read-model-only for unpaid expired orders; persisted payment rows remain `pending | paid | refunded`)
 - `PaymentOutcome` (S2 request field): `success | failure`
 
 S2 introduces the `payments`, `notification_intents`, `mailbox_messages`,
