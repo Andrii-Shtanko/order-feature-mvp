@@ -152,17 +152,7 @@ These caveats are also recorded in `_bmad-output/epic-order-lifecycle-mvp/deferr
 
 This project was built with AI tools in the roles described by the assessment: AI supported requirements analysis and planning (the BMAD-method artifacts under `_bmad-output/`), implementation, and review (independent review passes flagged issues that were then fixed, e.g. the minor-unit migration validation gaps found by a review pass and closed in the same change).
 
-Representative prompts from the final assessment-compliance follow-up (Claude Code; excerpts are from this follow-up only, not a complete history):
-
-> "передивись пдф завдання і перевір чи повністю задовольняє проект це завдання" — review the assessment PDF against the project and report the gaps.
-
-> "Виправ знайдені невідповідності та перевір проєкт повторно" — fix the found mismatches and re-verify the project; the follow-up then chose BMAD execution and ordered fixes as separate stories (expired payment status first, then minor-unit prices).
-
-> "і давай все таки вкористаємо підхід minorUnits" — switch the price-model decision to storing integer minor units internally while keeping the two-decimal major-unit API/UI boundary.
-
-> "а на UI будемо показувати так як зараз і є" — keep UI prices displayed exactly as they are today.
-
-> "ні, ти мав процювати по BMAD" — correction to run the work through the BMAD build workflow instead of ad-hoc planning.
+Work ran through the BMAD build workflow in short follow-up sessions with Claude Code. Representative instructions from the final assessment-compliance follow-up (excerpts are from this follow-up only, not a complete history): review the assessment PDF against the project and report the gaps; fix the found mismatches and re-verify; adopt the minor-unit price model internally while keeping the two-decimal API/UI presentation; keep UI prices displayed exactly as they are; run the work through the BMAD workflow rather than ad-hoc planning.
 
 Planning artifacts (initiative, epic, PRD, architecture, UX companions, story plans, retrospectives) live in `_bmad-output/` and were produced and revised through AI-facilitated BMAD sessions with human approval at each checkpoint.
 
